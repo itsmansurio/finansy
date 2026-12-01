@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Финансы</title>
+<meta name="description" content="Личный учёт доходов и расходов. Данные хранятся только на телефоне.">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<!-- Эти строки говорят iPhone: открывать с экрана «Домой» как приложение, без Safari -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Финансы">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+:root{--bg:#000;--card:#1c1c1e;--card2:#2c2c2e;--key:#333336;--sep:#38383a;--dim:#98989f;--blue:#0a84ff;--green:#30d158;--red:#ff453a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{height:100%;overflow:hidden;background:var(--bg)}
+body{margin:0 auto;max-width:520px;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;background:var(--bg);color:#fff;font:17px/1.25 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Arial,sans-serif;padding-top:env(safe-area-inset-top);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y;-webkit-text-size-adjust:100%}
+button,input{font:inherit;color:inherit;border:0;margin:0;padding:0;background:none;outline:0;-webkit-appearance:none;appearance:none;border-radius:0}
+button{cursor:pointer}
+input{-webkit-user-select:text;user-select:text}
+.income{color:var(--green)}.expense{color:var(--red)}.blue{color:var(--blue)}
+
+/* Экраны */
+main{flex:1;min-height:0;position:relative}
+.scr{position:absolute;top:0;left:0;right:0;bottom:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:8px 16px 14px;display:none;flex-direction:column}
+.scr.on{display:flex}
+.scr>*{flex-shrink:0}
+#s-add{gap:10px}
+
+/* Сводка: баланс и месяц */
+.sum{background:var(--card);border-radius:14px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.sum small{display:block;color:var(--dim);font-size:13px}
+.sum b{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum b.neg{color:var(--red)}
+.mon{text-align:right;font-size:15px;font-variant-numeric:tabular-nums}
+.mon i{display:block;font-style:normal;white-space:nowrap}
+
+/* Переключатель Расход / Доход */
+.seg{display:flex;background:var(--card);border-radius:9px;padding:2px}
+.seg button{flex:1;height:36px;border-radius:7px;font-size:15px;font-weight:500}
+.seg .on{background:#636366}
+
+/* Сумма */
+.amt{flex:1 0 48px;display:flex;align-items:center;justify-content:center;font-size:46px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.amt.long{font-size:36px}
+.amt.zero{color:#636366}
+.amt.inc{color:var(--green)}
+.amt.shake{animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-9px)}75%{transform:translateX(9px)}}
+
+/* Комментарий и дата */
+.row{display:flex;gap:8px}
+.row>*{height:44px;border-radius:10px;background:var(--card)}
+#note{flex:1;min-width:0;padding:0 12px}
+#note::placeholder{color:var(--dim)}
+.date{position:relative;display:flex;align-items:center;padding:0 14px;color:var(--blue);white-space:nowrap;overflow:hidden}
+.date input{position:absolute;top:0;left:0;width:100%;height:100%;opacity:0}
+.date input::-webkit-calendar-picker-indicator{position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;cursor:pointer}
+
+/* Категории: касание сразу сохраняет операцию */
+.cats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.cats button{height:58px;border-radius:14px;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0;padding:0 2px;transition:transform .08s,background .08s}
+.cats span{font-size:24px;line-height:1}
+.cats em{font-style:normal;font-size:11px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cats button:active{transform:scale(.94);background:var(--card2)}
+
+/* Цифровая клавиатура */
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pad button{height:clamp(46px,7.2vh,60px);border-radius:12px;background:var(--key);font-size:26px;font-weight:500}
+.pad button:active{background:#5a5a5e}
+
+/* Нижняя панель вкладок */
+nav{display:flex;background:#121214;border-top:.5px solid var(--sep);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;font-weight:500;color:var(--dim)}
+nav button.on{color:var(--blue)}
+nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* Списки в стиле iOS */
+h1{font-size:30px;font-weight:700;margin:6px 0 2px}
+h3{font-size:13px;font-weight:400;color:var(--dim);text-transform:uppercase;margin:18px 4px 6px;display:flex;justify-content:space-between;gap:10px}
+.grp{background:var(--card);border-radius:12px;overflow:hidden}
+.tx,.cell{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:8px 14px;text-align:left;position:relative}
+.cell{min-height:50px;justify-content:space-between}
+.tx+.tx::before,.cell+.cell::before{content:"";position:absolute;top:0;left:52px;right:0;border-top:.5px solid var(--sep)}
+.cell+.cell::before{left:14px}
+button.tx:active,button.cell:active,label.cell:active{background:var(--card2)}
+.ic{font-size:24px;width:26px;text-align:center;flex-shrink:0}
+.nm{flex:1;min-width:0}
+.tx small,.det small{display:block;color:var(--dim);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tx b{font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cell span+span{color:var(--dim);text-align:right}
+.empty{color:var(--dim);text-align:center;padding:60px 20px;line-height:1.5}
+.hint{color:var(--dim);font-size:13px;line-height:1.4;margin:8px 4px 0}
+.more{width:100%;height:50px;margin-top:14px;border-radius:12px;background:var(--card);color:var(--blue)}
+.vh{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+
+/* Всплывающее сообщение сверху */
+#toast{position:fixed;z-index:5;left:50%;width:calc(100% - 24px);max-width:496px;top:calc(env(safe-area-inset-top) + 8px);min-height:50px;padding:0 6px 0 16px;border-radius:14px;background:#3a3a3c;box-shadow:0 6px 24px rgba(0,0,0,.6);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;transform:translate(-50%,-140%);opacity:0;pointer-events:none;transition:transform .22s,opacity .22s}
+#toast.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+#toastB{color:var(--blue);font-weight:600;height:46px;padding:0 12px;white-space:nowrap}
+
+/* Нижняя шторка с действиями по операции */
+#sheet{position:fixed;z-index:4;top:0;left:0;right:0;bottom:0;visibility:hidden;transition:visibility 0s .25s}
+#sheet.on{visibility:visible;transition-delay:0s}
+#sheet .bk{position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);opacity:0;transition:opacity .25s}
+#sheet .pn{position:absolute;left:0;right:0;margin:0 auto;width:calc(100% - 16px);max-width:504px;bottom:calc(env(safe-area-inset-bottom) + 8px);transform:translateY(120%);transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+#sheet.on .bk{opacity:1}
+#sheet.on .pn{transform:none}
+#sheet .grp{background:var(--card2)}
+.det{display:flex;gap:12px;align-items:center;padding:14px}
+.det b{font-size:22px;font-variant-numeric:tabular-nums}
+.det div div{font-size:15px;margin-top:2px}
+#shDel{justify-content:center;color:var(--red);min-height:56px;border-top:.5px solid var(--sep)}
+#shX{width:100%;height:56px;margin-top:8px;border-radius:12px;background:var(--card2);color:var(--blue);font-weight:600}
+
+/* Маленькие экраны (iPhone SE) */
+@media(max-height:700px){.cats button{height:52px}.sum{padding:8px 14px}.sum b{font-size:22px}.amt{font-size:40px}#s-add{gap:8px}}
+</style>
+</head>
+<body ontouchstart="">
+<main>
+  <!-- Экран 1: быстрый ввод -->
+  <section class="scr on" id="s-add">
+    <div class="sum">
+      <div><small>Баланс</small><b id="bal">0&nbsp;₸</b></div>
+      <div class="mon"><small id="monName">Этот месяц</small><i class="income" id="mIn">+0&nbsp;₸</i><i class="expense" id="mOut">−0&nbsp;₸</i></div>
+    </div>
+    <div class="seg" id="seg"><button class="on" data-t="expense">Расход</button><button data-t="income">Доход</button></div>
+    <div class="amt zero" id="amt"><span id="amtV">0</span>&nbsp;₸</div>
+    <div class="row">
+      <input id="note" type="text" placeholder="Комментарий" maxlength="80" autocomplete="off" enterkeyhint="done">
+      <label class="date"><span id="dateV">Сегодня</span><input id="date" type="date" aria-label="Дата операции"></label>
+    </div>
+    <div class="cats" id="cats"></div>
+    <div class="pad" id="pad">
+      <button>1</button><button>2</button><button>3</button>
+      <button>4</button><button>5</button><button>6</button>
+      <button>7</button><button>8</button><button>9</button>
+      <button>000</button><button>0</button><button data-k="del" aria-label="Стереть цифру">⌫</button>
+    </div>
+  </section>
+
+  <!-- Экран 2: история операций -->
+  <section class="scr" id="s-hist">
+    <h1>История</h1>
+    <div id="list"></div>
+  </section>
+
+  <!-- Экран 3: резервная копия и проверка -->
+  <section class="scr" id="s-more">
+    <h1>Ещё</h1>
+    <h3>Резервная копия</h3>
+    <div class="grp">
+      <button class="cell blue" id="exp">Сохранить копию (экспорт в JSON)</button>
+      <label class="cell blue">Загрузить из копии (импорт JSON)<input class="vh" type="file" id="file" accept=".json,application/json"></label>
+    </div>
+    <p class="hint">Данные хранятся только на этом телефоне. Раз в месяц сохраняй копию в «Файлы» или iCloud: если удалить иконку с экрана «Домой», данные удалятся вместе с ней. Импорт ничего не стирает – он только добавляет операции из файла.</p>
+    <h3>Проверка</h3>
+    <div class="grp">
+      <div class="cell"><span>Режим запуска</span><span id="stMode">…</span></div>
+      <div class="cell"><span>Работа без интернета</span><span id="stOff">Настраивается…</span></div>
+      <div class="cell"><span>Время запуска</span><span id="stTime">…</span></div>
+      <div class="cell"><span>Операций в базе</span><span id="stCnt">0</span></div>
+    </div>
+    <p class="hint" id="stHint"></p>
+    <p class="hint">Версия 0.1 (минимальная)</p>
+  </section>
+</main>
+
+<nav id="nav">
+  <button class="on" data-s="add"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Ввод</button>
+  <button data-s="hist"><svg viewBox="0 0 24 24"><path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"/></svg>История</button>
+  <button data-s="more"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h.01M12 12h.01M16 12h.01"/></svg>Ещё</button>
+</nav>
+
+<div id="toast" role="status"><span id="toastT"></span><button id="toastB"></button></div>
+
+<div id="sheet">
+  <div class="bk"></div>
+  <div class="pn">
+    <div class="grp"><div class="det" id="shD"></div><button class="cell" id="shDel">Удалить операцию</button></div>
+    <button id="shX">Отмена</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+// Категории по умолчанию. Хранятся в базе телефона, поэтому позже их можно будет редактировать.
+const DEF_CATS = [
+  {id:'food',      name:'Еда',         icon:'🍔', type:'expense'},
+  {id:'transport', name:'Транспорт',   icon:'🚌', type:'expense'},
+  {id:'home',      name:'Дом',         icon:'🏠', type:'expense'},
+  {id:'phone',     name:'Связь',       icon:'📱', type:'expense'},
+  {id:'fun',       name:'Развлечения', icon:'🎬', type:'expense'},
+  {id:'health',    name:'Здоровье',    icon:'💊', type:'expense'},
+  {id:'clothes',   name:'Одежда',      icon:'👕', type:'expense'},
+  {id:'other',     name:'Прочее',      icon:'📦', type:'expense'},
+  {id:'salary',    name:'Зарплата',    icon:'💼', type:'income'},
+  {id:'side',      name:'Подработка',  icon:'🔧', type:'income'},
+  {id:'gift',      name:'Подарок',     icon:'🎁', type:'income'},
+  {id:'other_in',  name:'Прочее',      icon:'💰', type:'income'}
+];
+const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+
+let db = null;          // база данных на телефоне (IndexedDB)
+let txs = [];           // все операции, новые сверху
+let cats = DEF_CATS;    // категории
+let type = 'expense';   // что вводим сейчас: расход или доход
+let amt = '';           // набранная сумма (строка цифр)
+let selDate = '';       // выбранная дата; пусто = сегодня
+let shown = 100;        // сколько операций показано в истории
+let sheetTx = null, toastTimer = 0;
+
+// ---------- Мелкие помощники ----------
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const pad2 = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+const num = n => Math.abs(n).toLocaleString('ru-RU');
+const money = (n, plus) => (n < 0 ? '−' : plus && n > 0 ? '+' : '') + num(n) + ' ₸';
+const signed = t => money(t.type === 'income' ? t.amount : -t.amount, true);
+const catOf = t => cats.find(c => c.id === t.cat) || {name:'Без категории', icon:'❔'};
+const sortTx = () => txs.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0));
+
+function dayLabel(s, short) {
+  const now = new Date();
+  if (s === ymd(now)) return 'Сегодня';
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (s === ymd(y)) return 'Вчера';
+  const p = s.split('-'), d = new Date(+p[0], p[1] - 1, +p[2]);
+  const o = {day:'numeric', month: short ? 'short' : 'long'};
+  if (d.getFullYear() !== now.getFullYear()) o.year = 'numeric';
+  return d.toLocaleDateString('ru-RU', o) + (short ? '' : ', ' + d.toLocaleDateString('ru-RU', {weekday:'short'}));
+}
+
+// ---------- База данных (IndexedDB) ----------
+function openDB() {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open('finansy', 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore('tx', {keyPath:'id'});  // операции
+      r.result.createObjectStore('kv', {keyPath:'k'});   // настройки (категории и т.п.)
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+}
+function dbAll(store) {
+  return new Promise((ok, no) => {
+    const r = db.transaction(store).objectStore(store).getAll();
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+}
+function dbWrite(store, fn) {
+  return new Promise((ok, no) => {
+    if (!db) return no(new Error('нет базы'));
+    const t = db.transaction(store, 'readwrite');
+    fn(t.objectStore(store));
+    t.oncomplete = () => ok();
+    t.onerror = t.onabort = () => no(t.error);
+  });
+}
+
+// ---------- Отрисовка ----------
+function renderSum() {
+  const now = new Date(), ym = ymd(now).slice(0, 7);
+  let bal = 0, inc = 0, out = 0;
+  for (const t of txs) {
+    const plus = t.type === 'income';
+    bal += plus ? t.amount : -t.amount;
+    if (t.date.slice(0, 7) === ym) { if (plus) inc += t.amount; else out += t.amount; }
+  }
+  $('bal').textContent = money(bal);
+  $('bal').classList.toggle('neg', bal < 0);
+  $('monName').textContent = MONTHS[now.getMonth()];
+  $('mIn').textContent = '+' + num(inc) + ' ₸';
+  $('mOut').textContent = '−' + num(out) + ' ₸';
+}
+function renderCats() {
+  $('cats').innerHTML = cats.filter(c => c.type === type).map(c =>
+    `<button data-c="${esc(c.id)}"><span>${esc(c.icon)}</span><em>${esc(c.name)}</em></button>`).join('');
+}
+function renderAmt() {
+  const a = $('amt');
+  $('amtV').textContent = (amt ? (type === 'income' ? '+' : '−') : '') + num(+amt);
+  a.classList.toggle('zero', !amt);
+  a.classList.toggle('inc', !!amt && type === 'income');
+  a.classList.toggle('long', amt.length > 7);
+}
+function renderHist() {
+  const box = $('list');
+  if (!txs.length) {
+    box.innerHTML = '<div class="empty">Пока нет операций.<br>Набери сумму на вкладке «Ввод» и коснись категории.</div>';
+    return;
+  }
+  const sums = {};
+  for (const t of txs) sums[t.date] = (sums[t.date] || 0) + (t.type === 'income' ? t.amount : -t.amount);
+  let html = '', day = null;
+  for (const t of txs.slice(0, shown)) {
+    if (t.date !== day) {
+      if (day !== null) html += '</div>';
+      day = t.date;
+      html += `<h3><span>${dayLabel(day)}</span><span>${money(sums[day], true)}</span></h3><div class="grp">`;
+    }
+    const c = catOf(t);
+    html += `<button class="tx" data-id="${esc(t.id)}"><span class="ic">${esc(c.icon)}</span>` +
+      `<span class="nm">${esc(c.name)}${t.note ? `<small>${esc(t.note)}</small>` : ''}</span>` +
+      `<b class="${t.type === 'income' ? 'income' : ''}">${signed(t)}</b></button>`;
+  }
+  html += '</div>';
+  if (txs.length > shown) html += '<button class="more" id="moreB">Показать ещё</button>';
+  box.innerHTML = html;
+}
+function render() {
+  renderSum(); renderCats(); renderAmt(); renderHist();
+  $('stCnt').textContent = txs.length;
+}
+
+// ---------- Сообщение сверху (с кнопкой отмены) ----------
+function hideToast() { $('toast').classList.remove('on'); }
+function toast(text, btn, fn, ms) {
+  $('toastT').textContent = text;
+  const b = $('toastB');
+  b.textContent = btn || '';
+  b.hidden = !btn;
+  b.onclick = () => { hideToast(); if (fn) fn(); };
+  $('toast').classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, ms || (btn ? 5000 : 2200));
+}
+
+// ---------- Быстрый ввод ----------
+function setType(t) {
+  type = t;
+  for (const b of $('seg').children) b.classList.toggle('on', b.dataset.t === t);
+  renderCats(); renderAmt();
+}
+function setDate(v) {
+  const today = ymd(new Date());
+  selDate = v && v !== today ? v : '';
+  $('date').value = selDate || today;
+  $('dateV').textContent = selDate ? dayLabel(selDate, true) : 'Сегодня';
+}
+$('seg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setType(b.dataset.t); });
+$('date').addEventListener('change', e => setDate(e.target.value));
+$('note').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+
+// Цифры срабатывают в момент касания – так быстрее, чем ждать отпускания пальца
+$('pad').addEventListener('pointerdown', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  e.preventDefault();
+  const k = b.dataset.k || b.textContent;
+  if (k === 'del') amt = amt.slice(0, -1);
+  else if (k === '000') { if (amt) amt += '000'; }
+  else if (amt || k !== '0') amt += k;
+  amt = amt.slice(0, 9);
+  renderAmt();
+});
+
+// Касание категории = сохранить операцию
+$('cats').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const n = +amt;
+  if (!n) {
+    const a = $('amt'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake');
+    toast('Сначала набери сумму');
+    return;
+  }
+  const now = Date.now();
+  const t = {
+    id: now.toString(36) + Math.random().toString(36).slice(2, 8),
+    type, amount: n, cat: b.dataset.c, note: $('note').value.trim(),
+    date: selDate || ymd(new Date()), ts: now, upd: now
+  };
+  amt = ''; $('note').value = ''; $('note').blur(); setDate(''); setType('expense');
+  addTx(t);
+});
+
+async function addTx(t, restored) {
+  try { await dbWrite('tx', s => s.put(t)); }
+  catch (e) { toast('Не удалось сохранить операцию'); return; }
+  txs = txs.filter(x => x.id !== t.id); txs.push(t); sortTx(); render();
+  if (restored) toast('Операция возвращена');
+  else toast(catOf(t).name + ': ' + signed(t), 'Отменить', () => removeTx(t, true));
+}
+async function removeTx(t, undo) {
+  try { await dbWrite('tx', s => s.delete(t.id)); }
+  catch (e) { toast('Не удалось удалить операцию'); return; }
+  txs = txs.filter(x => x.id !== t.id); render();
+  if (undo) toast('Ввод отменён');
+  else toast('Операция удалена', 'Вернуть', () => addTx(t, true));
+}
+
+// ---------- История и шторка ----------
+$('list').addEventListener('click', e => {
+  if (e.target.id === 'moreB') { shown += 200; renderHist(); return; }
+  const b = e.target.closest('.tx'); if (!b) return;
+  const t = txs.find(x => x.id === b.dataset.id); if (!t) return;
+  sheetTx = t;
+  const c = catOf(t);
+  $('shD').innerHTML = `<span class="ic">${esc(c.icon)}</span><div class="nm"><b class="${t.type}">${signed(t)}</b>` +
+    `<div>${esc(c.name)} · ${dayLabel(t.date)}</div>${t.note ? `<small>${esc(t.note)}</small>` : ''}</div>`;
+  $('sheet').classList.add('on');
+});
+function closeSheet() { $('sheet').classList.remove('on'); sheetTx = null; }
+$('shX').onclick = closeSheet;
+$('sheet').querySelector('.bk').onclick = closeSheet;
+$('shDel').onclick = () => { const t = sheetTx; closeSheet(); if (t) removeTx(t); };
+
+// ---------- Вкладки ----------
+$('nav').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  for (const x of $('nav').children) x.classList.toggle('on', x === b);
+  for (const s of document.querySelectorAll('.scr')) s.classList.toggle('on', s.id === 's-' + b.dataset.s);
+});
+
+// ---------- Резервная копия ----------
+$('exp').onclick = async () => {
+  const name = 'finansy-' + ymd(new Date()) + '.json';
+  const text = JSON.stringify({app:'finansy', format:1, exported:new Date().toISOString(), cats, tx:txs}, null, 1);
+  const file = new File([text], name, {type:'application/json'});
+  // На iPhone открываем стандартное окно «Поделиться» – оттуда «Сохранить в Файлы»
+  if (navigator.canShare && navigator.canShare({files:[file]})) {
+    try { await navigator.share({files:[file]}); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('Копия сохранена: ' + name);
+};
+
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    const list = Array.isArray(d) ? d : d && d.tx;
+    if (!Array.isArray(list)) throw new Error('не тот файл');
+    const have = new Map(txs.map(t => [t.id, t])), add = [];
+    for (const r of list) {
+      if (!r || typeof r.id !== 'string' || !(r.amount > 0) || !/^\d{4}-\d\d-\d\d$/.test(r.date)) continue;
+      if (r.type !== 'income' && r.type !== 'expense') continue;
+      const old = have.get(r.id);
+      if (old && (old.upd || 0) >= (r.upd || 0)) continue;   // такая операция уже есть
+      add.push({id:r.id, type:r.type, amount:+r.amount, cat:String(r.cat || 'other'), note:String(r.note || '').slice(0, 80),
+                date:r.date, ts:+r.ts || Date.now(), upd:+r.upd || 0});
+    }
+    // Категории из файла, которых у нас ещё нет, тоже добавляем
+    const newCats = (Array.isArray(d.cats) ? d.cats : []).filter(c => c && typeof c.id === 'string' && !cats.some(x => x.id === c.id))
+      .map(c => ({id:c.id, name:String(c.name || 'Категория'), icon:String(c.icon || '📦'), type:c.type === 'income' ? 'income' : 'expense'}));
+    if (add.length) await dbWrite('tx', s => add.forEach(r => s.put(r)));
+    if (newCats.length) { cats = cats.concat(newCats); await dbWrite('kv', s => s.put({k:'cats', v:cats})); }
+    for (const r of add) have.set(r.id, r);
+    txs = [...have.values()]; sortTx(); render();
+    toast(add.length ? 'Добавлено операций: ' + add.length : 'В файле нет новых операций', '', null, 3500);
+  } catch (err) {
+    toast('Не удалось прочитать файл копии', '', null, 3500);
+  }
+});
+
+// ---------- Запуск ----------
+async function init() {
+  try {
+    db = await openDB();
+    const [t, kv] = await Promise.all([dbAll('tx'), dbAll('kv')]);
+    txs = t; sortTx();
+    const c = kv.find(x => x.k === 'cats');
+    if (c && Array.isArray(c.v) && c.v.length) cats = c.v;
+    else dbWrite('kv', s => s.put({k:'cats', v:cats})).catch(() => {});
+  } catch (e) {
+    toast('Хранилище данных недоступно – операции не сохранятся', '', null, 6000);
+  }
+  render();
+  $('stTime').textContent = Math.round(performance.now()) + ' мс';
+  // Просим телефон не очищать наши данные автоматически
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
+
+// Сразу рисуем экран со стандартными категориями, не дожидаясь базы – чтобы старт был мгновенным
+renderCats(); setDate('');
+init();
+
+// Если приложение долго висело в фоне – обновить «Сегодня/Вчера» и итоги месяца
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); if (!selDate) setDate(''); } });
+document.addEventListener('gesturestart', e => e.preventDefault());  // запрет масштабирования щипком
+
+// Проверка: открыто как приложение или в браузере
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+$('stMode').textContent = standalone ? 'Приложение ✓' : 'Браузер';
+if (!standalone) $('stHint').textContent = 'Сейчас открыто в браузере. На iPhone: Safari → кнопка «Поделиться» → «На экран „Домой“». После этого запускай с иконки.';
+
+// Service worker: хранит файлы приложения на телефоне, чтобы оно открывалось без интернета
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => { $('stOff').textContent = 'Недоступно'; });
+  navigator.serviceWorker.ready.then(() => { $('stOff').textContent = 'Готово ✓'; });
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data === 'update') toast('Доступна новая версия', 'Обновить', () => location.reload(), 20000);
+  });
+} else {
+  $('stOff').textContent = 'Недоступно';
+}
+</script>
+</body>
+</html>
