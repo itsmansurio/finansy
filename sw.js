@@ -42,7 +42,10 @@ self.addEventListener('fetch', event => {
     // Копия старой страницы – чтобы сравнить её с новой и понять, вышло ли обновление
     const oldPage = cached && req.mode === 'navigate' ? cached.clone() : null;
 
-    const fresh = fetch(req.url, { cache: 'no-cache' }).then(async res => {
+    // Если файл уже есть в кэше, проверку обновления откладываем на полторы секунды –
+    // чтобы она не мешала запуску приложения
+    const pause = cached ? new Promise(done => setTimeout(done, 1500)) : Promise.resolve();
+    const fresh = pause.then(() => fetch(req.url, { cache: 'no-cache' })).then(async res => {
       if (res.ok) {
         const changed = oldPage && (await oldPage.text()) !== (await res.clone().text());
         await cache.put(req, res.clone());

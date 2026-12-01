@@ -18,6 +18,13 @@
 <script>
 // Тему ставим до отрисовки, чтобы экран не мигал
 try{var th=localStorage.getItem('fin-theme')||'light';if(th==='auto')th=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=th}catch(e){}
+// Базу начинаем открывать и читать уже здесь, пока браузер ещё разбирает остальную страницу – так запуск быстрее
+var BOOT=new Promise(function(ok,no){try{var r=indexedDB.open('finansy',1);
+  r.onupgradeneeded=function(){var d=r.result;d.createObjectStore('tx',{keyPath:'id'});d.createObjectStore('kv',{keyPath:'k'})};
+  r.onerror=function(){no(r.error)};
+  r.onsuccess=function(){var d=r.result,t=d.transaction(['tx','kv']),a=t.objectStore('tx').getAll(),b=t.objectStore('kv').getAll();
+    t.oncomplete=function(){ok({db:d,tx:a.result,kv:b.result})};t.onerror=t.onabort=function(){no(t.error)}}}catch(e){no(e)}});
+BOOT.catch(function(){});
 </script>
 <style>
 :root{--brand:#62a085;--brand2:#2e8b63;--bg:#f6f7f3;--card:#fff;--tx:#30363a;--dim:#8a918e;--line:#e7e9e4;--chip:#eef2ee;--fab:#fcc02a;--red:#e5484d;--green:#2e9e5b;--key:#fff;--keyop:#e3eee8;--shadow:0 2px 10px rgba(40,60,50,.09)}
@@ -115,6 +122,16 @@ input{-webkit-user-select:text;user-select:text}
 .chip b{font-variant-numeric:tabular-nums}
 .chip .dot{width:10px;height:10px;border-radius:50%}
 .fq{border-color:var(--line);background:var(--chip)}
+.fq.on{background:var(--brand);border-color:var(--brand);color:#fff}
+/* Выплывающий список быстрых сумм под кнопкой категории */
+.fqw{position:relative}
+.pop{position:absolute;left:0;right:0;top:100%;margin-top:5px;z-index:6;background:var(--card);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.22);padding:8px;display:flex;align-items:flex-start;gap:4px;animation:popin .12s ease-out}
+@keyframes popin{from{opacity:0;transform:translateY(-6px)}}
+.pop .am{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.pop button{height:44px;border-radius:11px;background:var(--chip);font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.pop button:active{filter:brightness(.9)}
+.pop .ed{width:34px;flex-shrink:0;background:none;color:var(--dim);display:flex;align-items:center;justify-content:center}
+.pop .ed .i{width:20px;height:20px}
 .lbl{font-size:12px;color:var(--dim);flex-shrink:0;padding:0 2px}
 .dchip{flex-direction:column;gap:0;height:40px;line-height:1.15;border-radius:10px;padding:0 11px;justify-content:center}
 .dchip small{font-size:11px;opacity:.75}
@@ -220,6 +237,23 @@ input{-webkit-user-select:text;user-select:text}
 #toast.on{transform:none;opacity:1;pointer-events:auto}
 #toastB{color:#ffd35c;font-weight:600;height:40px;padding:0 12px;white-space:nowrap}
 
+/* Перелистывание периода свайпом: новое содержимое въезжает сбоку */
+@keyframes inL{from{transform:translateX(30px);opacity:.1}}
+@keyframes inR{from{transform:translateX(-30px);opacity:.1}}
+.goL .donut,.goL .ins,.goL #pLbl,.goL #mList{animation:inL .22s ease-out}
+.goR .donut,.goR .ins,.goR #pLbl,.goR #mList{animation:inR .22s ease-out}
+.nudge .donut{animation:nudge .25s}
+@keyframes nudge{40%{transform:translateX(-12px)}}
+
+/* Карточки-подсказки на главном экране: регулярные платежи, напоминание о копии */
+.rh{font-size:12.5px;color:var(--dim);padding:9px 12px 0;text-transform:uppercase;letter-spacing:.2px}
+.mini{height:32px;padding:0 13px;border-radius:16px;background:var(--fab);color:#3a3320;font-size:14px;font-weight:600;flex-shrink:0}
+.mini:active{filter:brightness(.92)}
+.row .ib{width:34px;height:34px;margin-right:-6px}
+.row .ib .i{width:18px;height:18px}
+div.row:active{background:none}
+.ins b{color:var(--tx)}
+
 @media(max-height:700px){.donut{width:min(42vw,160px)}.cgrid .ci{width:42px;height:42px}.amt b{font-size:30px}.amt{min-height:46px}}
 </style>
 </head>
@@ -243,6 +277,7 @@ input{-webkit-user-select:text;user-select:text}
       <div class="donut" id="donut"></div>
       <div class="ins" id="ins"></div>
     </div>
+    <div id="mNote"></div>
     <div id="mList"></div>
   </div>
   <button class="fab" id="fab" data-i="plus" aria-label="Добавить операцию"></button>
@@ -286,7 +321,7 @@ input{-webkit-user-select:text;user-select:text}
   </header>
   <div class="body" id="fBody">
     <div class="amt zero" id="fAmt"><small id="fExpr"></small><b><span id="fSum">0</span>&nbsp;₸</b></div>
-    <div class="chips" id="fFreq"></div>
+    <div class="fqw" id="fFq"><div class="chips" id="fFreq"></div><div class="pop" id="fPop" hidden></div></div>
     <div class="chips" id="fDates"></div>
     <div class="chips" id="fAccs"></div>
     <div class="chips" id="fTags"></div>
@@ -309,7 +344,7 @@ input{-webkit-user-select:text;user-select:text}
   <div class="dh">Финансы<small>учёт без рекламы</small></div>
   <button class="di" data-go="ops"><span data-i="list"></span>Операции</button>
   <button class="di" data-go="cats"><span data-i="grid"></span>Категории и лимиты</button>
-  <button class="di" data-go="tags"><span data-i="tag"></span>Теги</button>
+  <button class="di" data-go="tags" id="dTags" hidden><span data-i="tag"></span>Теги</button>
   <button class="di" data-go="accs"><span data-i="wallet"></span>Счета</button>
   <button class="di" data-go="set"><span data-i="gear"></span>Настройки и копия</button>
 </nav></div>
@@ -319,7 +354,7 @@ input{-webkit-user-select:text;user-select:text}
 
 <script>
 'use strict';
-const VER = '1.0';
+const VER = '1.1';
 const $ = id => document.getElementById(id);
 
 // ---------- Значки (собственная отрисовка, сетка 24×24, белые линии) ----------
@@ -378,7 +413,8 @@ const U = {
   check:'<path d="M5 12.500l5 5L19.500 7"/>', trash:'<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v6M14 11v6"/>',
   gear:'<circle cx="12" cy="12" r="3.200"/><path d="M12 2.800v2.700M12 18.500v2.700M2.800 12h2.700M18.500 12h2.700M5.500 5.500l1.900 1.900M16.600 16.600l1.900 1.900M5.500 18.500l1.900-1.900M16.600 7.400l1.900-1.900"/>',
   grid:'<rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500"/>',
-  tag:'<path d="M3.500 12.500v-9h9l8.500 8.500-9 9-8.500-8.500zM8 8h.01"/>', wallet:I.wallet, swap:I.swap
+  tag:'<path d="M3.500 12.500v-9h9l8.500 8.500-9 9-8.500-8.500zM8 8h.01"/>', wallet:I.wallet, swap:I.swap,
+  repeat:'<path d="M4.500 11a7.500 7.500 0 0 1 13-4.500l2 2M19.500 4v4.500H15M19.500 13a7.500 7.500 0 0 1-13 4.500l-2-2M4.500 20v-4.500H9"/>'
 };
 const svg = (d, c) => `<svg viewBox="0 0 24 24" class="i ${c || ''}">${d}</svg>`;
 
@@ -424,7 +460,8 @@ const DEF = [['food','Продукты','expense'],['transport','Транспо�
 const defCats = () => DEF.map(([id, name, type]) => Object.assign({id, name, type}, guess(name, type)));
 
 // ---------- Состояние ----------
-const S_DEF = {theme:'light', weekStart:1, dec:',', noRound:true, showAdj:true, compact:true, incomeFirst:false, quick:true, openAdd:false, per:'month', acc:'all'};
+const S_DEF = {theme:'light', weekStart:1, dec:',', noRound:true, showAdj:true, compact:true, incomeFirst:false, quick:true, openAdd:false, per:'month', acc:'all',
+  tags:false, budget:0, lastBackup:'', snooze:'', skip:[]};
 let S = Object.assign({}, S_DEF);
 let db = null, txs = [], cats = defCats(), tags = [], accs = [{id:'main', name:'Основной'}];
 let CM = new Map();              // быстрый поиск категории по коду
@@ -482,17 +519,7 @@ function catIcon(c) {
 const sysIcon = k => `<span class="ci" style="background:${GRAY}">${svg(U[k])}</span>`;
 
 // ---------- База данных на телефоне (IndexedDB) ----------
-function openDB() {
-  return new Promise((ok, no) => {
-    const r = indexedDB.open('finansy', 1);
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore('tx', {keyPath:'id'});  // операции
-      r.result.createObjectStore('kv', {keyPath:'k'});   // настройки, категории, теги, счета
-    };
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => no(r.error);
-  });
-}
+// Открывается в самом начале страницы (см. BOOT вверху): хранилище «tx» – операции, «kv» – настройки, категории, теги, счета
 function dbAll(store) {
   return new Promise((ok, no) => {
     const r = db.transaction(store).objectStore(store).getAll();
@@ -573,16 +600,64 @@ function limitNote(t) {                                          // предуп
   if (p >= 80) return `\n«${c.name}»: потрачено ${Math.round(p)} % лимита`;
   return '';
 }
-function frequent(type) {                                        // частые операции за 90 дней – для ввода в одно касание
-  const since = ymd(addDays(new Date(), -90)), m = new Map();
+// «Частые»: для каждой категории – список быстрых сумм. Либо заданный вручную (cat.quick),
+// либо подобранный по истории за 90 дней: суммы, которые встречались хотя бы дважды.
+function frequent(type) {
+  const since = ymd(addDays(new Date(), -90)), m = new Map(), out = [];
   for (const x of txs) {
     if (x.type !== type || x.adj || x.date < since) continue;
-    const c = CM.get(x.cat); if (!c || c.hidden) continue;
-    const k = x.cat + '|' + C(x) + '|' + (x.tags || []).join(',');
-    const e = m.get(k) || {n:0, t:x};
-    e.n++; m.set(k, e);
+    let g = m.get(x.cat); if (!g) m.set(x.cat, g = {n:0, am:new Map()});
+    g.n++; g.am.set(C(x), (g.am.get(C(x)) || 0) + 1);
   }
-  return [...m.values()].filter(e => e.n >= 3).sort((a, b) => b.n - a.n).slice(0, 8);
+  for (const c of cats) {
+    if (c.type !== type || c.hidden) continue;
+    const g = m.get(c.id), pin = Array.isArray(c.quick) && c.quick.length > 0;
+    let opts, use = 0;                                           // use – сколько операций эти суммы покрывают: чем больше, тем левее кнопка
+    if (pin) { opts = c.quick.map(v => Math.round(v * 100)); use = g ? g.n : 0; }
+    else {
+      const top = g ? [...g.am].filter(a => a[1] >= 2).sort((a, b) => b[1] - a[1]).slice(0, 8) : [];
+      use = top.reduce((s, a) => s + a[1], 0);
+      if (use < 3) continue;                                     // случайные совпадения в «Частые» не берём
+      opts = top.map(a => a[0]);
+    }
+    out.push({cat:c, use, opts:opts.sort((a, b) => a - b)});
+  }
+  return out.sort((a, b) => b.use - a.use).slice(0, 6);
+}
+const parseQuick = v => [...new Set(String(v).split(/[\s;,]+/).map(s => Math.round(parseFloat(s) * 100) / 100).filter(n => n > 0 && n < 1e9))].slice(0, 12);
+// Регулярные платежи: одна и та же сумма в одной категории ровно раз в месяц, два месяца подряд, примерно в один день.
+// Когда этот день наступил, а в текущем месяце операции ещё нет – предлагаем записать одним касанием.
+function dueRegular(now) {
+  now = now || new Date();
+  const ym = ymd(now).slice(0, 7), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const pm = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7), from = ymd(new Date(now.getFullYear(), now.getMonth() - 3, 1));
+  const m = new Map(), out = [], busy = {};
+  for (const x of txs) {
+    if (x.adj || x.type === 'transfer' || x.date < from) continue;
+    const c = CM.get(x.cat); if (!c || c.hidden) continue;
+    const k = x.type + '|' + x.cat + '|' + C(x), mo = x.date.slice(0, 7);
+    if (mo === pm) busy[x.type + x.cat] = (busy[x.type + x.cat] || 0) + 1;
+    let e = m.get(k); if (!e) m.set(k, e = {t:x, mon:{}});
+    (e.mon[mo] = e.mon[mo] || []).push(+x.date.slice(8));
+  }
+  for (const [k, e] of m) {
+    if (e.mon[ym] || !e.mon[pm]) continue;                       // уже записано в этом месяце или не было в прошлом
+    if (busy[e.t.type + e.t.cat] > 3) continue;                  // повседневные категории (продукты, транспорт) – это не регулярные платежи
+    const prev = Object.keys(e.mon).filter(mo => mo < ym);
+    if (prev.length < 2 || prev.some(mo => e.mon[mo].length !== 1)) continue;
+    const days = prev.map(mo => e.mon[mo][0]);
+    if (Math.max(...days) - Math.min(...days) > 4) continue;
+    const day = Math.min(Math.min(...days), dim);
+    if (now.getDate() < day || (S.skip || []).includes(k + '|' + ym)) continue;
+    out.push({k:k + '|' + ym, t:e.t, day});
+  }
+  return out.sort((a, b) => a.day - b.day);
+}
+function backupDue() {                                           // пора ли напомнить о резервной копии
+  const td = today();
+  if (txs.length < 30) return false;
+  if (S.snooze && daysBetween(S.snooze, td) <= 7) return false;
+  return !S.lastBackup || daysBetween(S.lastBackup, td) > 30;
 }
 
 // ---------- Главный экран ----------
@@ -626,7 +701,14 @@ function insight(st, f, t) {                                     // подска
     if (tab === 'expense' && S.per === 'month' && f <= td && td <= t && days >= 5)
       parts.push('прогноз на месяц ≈ ' + fmtC(st.total / days * daysBetween(f, t), true) + ' ₸');
   }
-  return parts.join(' · ');
+  let bud = '';                                                  // общий бюджет на месяц: сколько осталось и сколько можно тратить в день
+  if (S.budget > 0 && tab === 'expense' && S.per === 'month') {
+    const B = Math.round(S.budget * 100), left = B - st.total;
+    if (left < 0) bud = `<span class="up">бюджет ${num(B)} ₸ превышен на ${money(-left)}</span>`;
+    else if (f <= td && td <= t) bud = `осталось <b>${money(left)}</b> из ${num(B)} · по ${fmtC(left / daysBetween(td, t), true)} ₸ в день`;
+    else bud = `бюджет ${num(B)} ₸: осталось ${money(left)}`;
+  }
+  return (bud ? `<div>${bud}</div>` : '') + parts.join(' · ');
 }
 function renderMain() {
   if (S.acc !== 'all' && !accs.some(a => a.id === S.acc)) S.acc = 'all';
@@ -648,14 +730,61 @@ function renderMain() {
       (L ? `<span class="lim"><u class="${lp >= 100 ? 'o' : lp >= 80 ? 'w' : ''}" style="width:${Math.min(100, lp).toFixed(0)}%"></u></span><small>${Math.round(lp)} % лимита ${num(L)} ₸</small>` : '') +
       `</span><i>${p < 1 ? '&lt;1' : Math.round(p)} %</i><b>${money(r.sum)}</b></button>`;
   }).join('') + '</div>' : '';
+  renderNotes();
+  saveSnap();
 }
+// Подсказки над списком: регулярные платежи, которые пора записать, и напоминание о резервной копии
+let dueList = [];
+function renderNotes() {
+  let h = '';
+  dueList = dueRegular();
+  if (dueList.length) h += '<div class="rows"><div class="rh">Регулярные – пора записать</div>' + dueList.map((d, i) => {
+    const c = catOf(d.t.cat);
+    return `<div class="row">${catIcon(c)}<span class="nm"><span>${esc(c.name)}</span><small>${signed(d.t)} · обычно ${d.day}-го числа</small></span>` +
+      `<button class="mini" data-due="${i}">Записать</button><button class="ib dk" data-skip="${i}" aria-label="Не напоминать в этом месяце">${svg(U.close)}</button></div>`;
+  }).join('') + '</div>';
+  if (backupDue()) h += '<div class="rows"><div class="row"><span class="nm"><span>Сохрани копию данных</span><small>' +
+    (S.lastBackup ? 'последняя – ' + (daysBetween(S.lastBackup, today()) - 1) + ' дн. назад' : 'ещё ни разу не сохранялась') +
+    '</small></span><button class="mini" data-bk="1">Сохранить</button><button class="ib dk" data-bk="0" aria-label="Напомнить через неделю">' + svg(U.close) + '</button></div></div>';
+  $('mNote').innerHTML = h;
+}
+$('mNote').onclick = e => {
+  const due = e.target.closest('[data-due]'), skip = e.target.closest('[data-skip]'), bk = e.target.closest('[data-bk]');
+  if (due) {                                                     // записать регулярный платёж сегодняшним числом
+    const d = dueList[+due.dataset.due]; if (!d) return;
+    const src = d.t, now = Date.now();
+    putTx({id:newId(), type:src.type, amount:src.amount, cat:src.cat, acc:src.acc || 'main', tags:S.tags ? [...(src.tags || [])] : [], note:src.note || '', date:today(), ts:now, upd:now}, 'new');
+  } else if (skip) {                                             // не напоминать об этом платеже до следующего месяца
+    const d = dueList[+skip.dataset.skip]; if (!d) return;
+    const ym = today().slice(0, 7);
+    S.skip = (S.skip || []).filter(k => k.endsWith('|' + ym)); S.skip.push(d.k); saveS(); renderMain();
+  } else if (bk) {
+    if (bk.dataset.bk === '1') exportData(); else { S.snooze = today(); saveS(); renderMain(); }
+  }
+};
 function move(dir) {
   if (S.per === 'range') {
     const n = daysBetween(range.from, range.to) * dir;
     range = {from:ymd(addDays(D(range.from), n)), to:ymd(addDays(D(range.to), n))};
   } else anchor = shifted(dir);
   renderMain();
+  const b = $('mBody'); b.classList.remove('goL', 'goR', 'nudge'); void b.offsetWidth; b.classList.add(dir > 0 ? 'goL' : 'goR');
 }
+// Свайп по главному экрану: влево – следующий период, вправо – предыдущий (как листать календарь)
+let swp = null;
+$('mBody').addEventListener('touchstart', e => {
+  const t = e.touches[0];
+  swp = e.touches.length === 1 && t.clientX > 24 ? {x:t.clientX, y:t.clientY, at:Date.now()} : null;   // у самого левого края – системный жест «назад», его не трогаем
+}, {passive:true});
+$('mBody').addEventListener('touchend', e => {
+  if (!swp) return;
+  const t = e.changedTouches[0], dx = t.clientX - swp.x, dy = t.clientY - swp.y, dt = Date.now() - swp.at;
+  swp = null;
+  if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.8 || dt > 800) return;   // это была прокрутка или случайное движение
+  if (dx > 0) move(-1);
+  else if (bounds()[1] < today()) move(1);
+  else { const b = $('mBody'); b.classList.remove('goL', 'goR', 'nudge'); void b.offsetWidth; b.classList.add('nudge'); }   // в будущее листать некуда
+}, {passive:true});
 function pickRange() {
   const cur = range || {from:today().slice(0, 8) + '01', to:today()};
   openSheet(`<h3>Свой период</h3><div class="rowf"><label for="rF">С</label><input class="inp" type="date" id="rF" value="${cur.from}"></div>` +
@@ -787,10 +916,10 @@ function renderForm() {
   for (const b of $('fTabs').children) b.classList.toggle('on', b.dataset.t === f.type);
   // Частые операции: одно касание – и записано
   f.fr = !f.id && !tr ? frequent(f.type) : [];
-  $('fFreq').innerHTML = '<span class="lbl">Частые</span>' + f.fr.map((e, i) => {
-    const c = catOf(e.t.cat), tg = (e.t.tags || []).filter(x => x !== c.name).join(', ');
-    return `<button class="chip fq" data-f="${i}"><span class="dot" style="background:${okColor(c.color) ? c.color : GRAY}"></span>${esc(tg || c.name)} <b>${num(C(e.t))}</b></button>`;
-  }).join('');
+  f.pop = null; $('fPop').hidden = true;
+  $('fFreq').innerHTML = f.id ? `<button class="chip fq" data-rep="1">${svg(U.repeat)}Повторить сегодня</button>`   // при изменении – копия операции сегодняшним числом
+    : '<span class="lbl">Частые</span>' + f.fr.map((g, i) =>                                                     // по кнопке на категорию; касание выплывает список сумм
+      `<button class="chip fq" data-f="${i}"><span class="dot" style="background:${okColor(g.cat.color) ? g.cat.color : GRAY}"></span>${esc(g.cat.name)}${svg(U.down)}</button>`).join('');
   // Дата: сегодня, вчера, позавчера или любая другая
   const now = new Date(), ds = [0, -1, -2].map(n => ymd(addDays(now, n))), other = !ds.includes(f.date), od = D(f.date);
   $('fDates').innerHTML = ds.map((d, i) => `<button class="chip dchip ${f.date === d ? 'on' : ''}" data-d="${d}"><span>${shortD(D(d))}</span><small>${['сегодня','вчера','позавчера'][i]}</small></button>`).join('') +
@@ -800,7 +929,7 @@ function renderForm() {
   $('fAccs').innerHTML = tr
     ? `<button class="chip" data-acc="acc">Из: ${esc(accName(f.acc))}</button><button class="chip" data-acc="acc2">В: ${esc(f.acc2 ? accName(f.acc2) : 'выбери счёт')}</button>`
     : `<button class="chip" data-acc="acc">Счёт: ${esc(accName(f.acc))}</button>`;
-  $('fTags').hidden = tr;
+  $('fTags').hidden = tr || !S.tags;                             // теги по умолчанию выключены (включаются в настройках)
   $('fTags').innerHTML = [...new Set([...tags, ...f.tags])].map(t => `<button class="chip ${f.tags.includes(t) ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('') +
     `<button class="chip" data-tag-add="1">${svg(U.plus)}${tags.length ? '' : 'Тег'}</button>`;
   $('fCats').hidden = tr;
@@ -829,8 +958,8 @@ function renderAmt() {
   $('fExpr').textContent = hasOp ? e.split(/([+−×÷])/).map(p => /[+−×÷]/.test(p) ? ' ' + p + ' ' : p ? typed(p) : '').join('').trim() + ' =' : '';
   $('fSum').textContent = hasOp || !e ? fmtC(calc(e)) : typed(e);
   $('fAmt').classList.toggle('zero', !e);
-  $('fFreq').hidden = !form.fr.length;
-  $('fFreq').style.visibility = e ? 'hidden' : '';   // когда сумма набирается, подсказки прячем, но место оставляем – чтобы кнопки не прыгали
+  $('fFq').hidden = !form.fr.length && !form.id;
+  $('fFq').style.visibility = e && !form.id ? 'hidden' : '';     // когда сумма набирается, подсказки прячем, но место оставляем – чтобы кнопки не прыгали
 }
 function key(k) {
   let e = form.expr;
@@ -862,12 +991,46 @@ $('fTabs').onclick = e => {
   const b = e.target.closest('button'); if (!b || b.dataset.t === form.type) return;
   form.type = b.dataset.t; form.cat = null; renderForm();
 };
-$('fFreq').onclick = e => {                                      // частая операция – записываем сразу
-  const b = e.target.closest('[data-f]'); if (!b) return;
-  const src = form.fr[+b.dataset.f].t, now = Date.now(), date = form.date;
-  back();
-  putTx({id:newId(), type:src.type, amount:src.amount, cat:src.cat, acc:form.acc, tags:[...(src.tags || [])], note:'', date, ts:now, upd:now}, 'new');
+$('fFreq').onclick = e => {
+  const now = Date.now();
+  if (e.target.closest('[data-rep]')) {                          // «Повторить сегодня» – точная копия операции сегодняшним числом
+    const src = txs.find(x => x.id === form.id);
+    back();
+    if (src) putTx(Object.assign({}, src, {id:newId(), tags:[...(src.tags || [])], date:today(), ts:now, upd:now}), 'new');
+    return;
+  }
+  const b = e.target.closest('[data-f]'); if (!b) return;        // кнопка категории – показать или спрятать список её сумм
+  const i = +b.dataset.f, g = form.fr[i], open = form.pop !== i;
+  closePop();
+  if (!open) return;
+  form.pop = i; b.classList.add('on');
+  $('fPop').innerHTML = '<div class="am">' + g.opts.map(a => `<button data-a="${a}">${fmtC(a)}</button>`).join('') + '</div>' +
+    `<button class="ed" data-ed="1" aria-label="Изменить список сумм">${svg(U.pencil)}</button>`;
+  $('fPop').hidden = false;
 };
+function closePop() {
+  if (form) form.pop = null;
+  $('fPop').hidden = true;
+  for (const x of $('fFreq').children) x.classList.remove('on');
+}
+$('fPop').onclick = async e => {
+  const g = form && form.fr[form.pop]; if (!g) return;
+  const b = e.target.closest('[data-a]');
+  if (b) {                                                       // сумма из списка – записываем сразу
+    const now = Date.now(), f = form, note = $('fNote').value.trim();
+    back();
+    putTx({id:newId(), type:f.type, amount:+b.dataset.a / 100, cat:g.cat.id, acc:f.acc, tags:[...f.tags], note, date:f.date, ts:now, upd:now}, 'new');
+  } else if (e.target.closest('[data-ed]')) {                    // карандаш – задать свой список сумм для категории
+    const v = await ask('Быстрые суммы: ' + g.cat.name, g.opts.map(a => String(a / 100)).join(', '),
+      {num:true, max:80, ok:'Сохранить', hint:'Суммы через запятую, например: 100, 200, 300, 400. Если оставить пусто – подберу сам по истории.'});
+    if (v === null) return;
+    const q = parseQuick(v);
+    if (q.length) g.cat.quick = q; else delete g.cat.quick;
+    saveKV('cats', cats);
+    if (form) renderForm();
+  }
+};
+document.addEventListener('pointerdown', e => { if (form && form.pop !== null && !e.target.closest('#fFq')) closePop(); });   // касание мимо списка закрывает его
 $('fDates').onclick = e => { const b = e.target.closest('[data-d]'); if (b) { form.date = b.dataset.d; renderForm(); } };
 $('fDates').addEventListener('change', e => { if (e.target.id === 'fDate' && e.target.value) { form.date = e.target.value; renderForm(); } });
 $('fAccs').onclick = e => {
@@ -908,7 +1071,7 @@ function saveForm() {
 async function putTx(t, mode) {
   try { await dbWrite('tx', s => s.put(t)); }
   catch (e) { toast('Не удалось сохранить операцию'); return; }
-  txs = txs.filter(x => x.id !== t.id); txs.push(t); sortTx(); refresh();
+  txs = txs.filter(x => x.id !== t.id); txs.push(t); sortTx(); snapDirty = true; refresh();
   if (mode === 'restore') toast('Операция возвращена');
   else if (mode === 'edit') toast('Изменения сохранены' + limitNote(t));
   else toast(opTitle(t) + limitNote(t), 'Отменить', () => delTx(t, true), 6000);
@@ -916,7 +1079,7 @@ async function putTx(t, mode) {
 async function delTx(t, undo) {
   try { await dbWrite('tx', s => s.delete(t.id)); }
   catch (e) { toast('Не удалось удалить операцию'); return; }
-  txs = txs.filter(x => x.id !== t.id); refresh();
+  txs = txs.filter(x => x.id !== t.id); snapDirty = true; refresh();
   if (undo) toast('Ввод отменён');
   else toast('Операция удалена', 'Вернуть', () => putTx(t, 'restore'), 7000);
 }
@@ -939,6 +1102,7 @@ function catSheet(c) {
   openSheet(`<h3>${isNew ? 'Новая категория' : 'Категория'}</h3>` +
     `<div class="rowf"><span id="cePrev" style="display:flex"></span><input id="ceN" class="inp" placeholder="Название" maxlength="40" value="${esc(e.name)}" autocomplete="off" enterkeyhint="done"></div>` +
     (e.type === 'expense' ? `<div class="rowf"><label for="ceL">Лимит в месяц, ₸</label><input id="ceL" class="inp" inputmode="decimal" placeholder="без лимита" value="${e.limit > 0 ? String(e.limit).replace('.', S.dec) : ''}" autocomplete="off"></div>` : '') +
+    `<div class="rowf"><label for="ceQ">Быстрые суммы</label><input id="ceQ" class="inp" inputmode="decimal" placeholder="подберу сам по истории" value="${(e.quick || []).join(', ')}" autocomplete="off"></div>` +
     `<div class="pal" id="cePal">${PAL.map(p => `<button style="background:${p}" data-col="${p}"></button>`).join('')}</div>` +
     `<div class="icg" id="ceIc">${Object.keys(I).map(k => `<button class="ci" data-ic="${k}">${svg(I[k])}</button>`).join('')}</div>` +
     `<div class="rowf"><label for="ceE">или свой значок</label><input id="ceE" class="inp" placeholder="любой эмодзи" maxlength="8" value="${I[e.icon] ? '' : esc(e.icon)}" autocomplete="off"></div>` +
@@ -984,6 +1148,8 @@ function catSheet(c) {
     const res = isNew ? e : c;
     Object.assign(res, {name, color:e.color, icon:e.icon});
     if (limit > 0) res.limit = limit; else delete res.limit;
+    const q = parseQuick($('ceQ').value);                        // свой список сумм для «Частых»: «100, 200, 300, 400»
+    if (q.length) res.quick = q; else delete res.quick;
     if (isNew) cats.push(res);
     closeSheet(); commit();
   };
@@ -1043,7 +1209,9 @@ function renderSet() {
     ch('dec', 'Десятичный разделитель', S.dec === ',' ? 'Запятая' : 'Точка') + sw('noRound', 'Не округлять', 'показывать тиыны: 1 234,56 ₸') +
     sw('showAdj', 'Показ корректировок счёта') + sw('compact', 'Компактный вид списка операций') + sw('incomeFirst', 'Доходы в приоритете', 'открывать вкладку «Доходы» первой') + '</div>' +
     '<div class="dayh">Ввод</div><div class="grp">' + sw('quick', 'Сохранять касанием категории', 'набрал сумму → коснулся категории → записано') +
-    sw('openAdd', 'Сразу открывать ввод', 'при запуске приложения') + '</div>' +
+    sw('openAdd', 'Сразу открывать ввод', 'при запуске приложения') + sw('tags', 'Теги в форме ввода', 'короткие пометки к операциям') + '</div>' +
+    '<div class="dayh">Бюджет</div><div class="grp"><button class="cell" data-act="budget"><span>Бюджет на месяц<small>покажу, сколько осталось и сколько можно тратить в день</small></span>' +
+    `<span class="v">${S.budget > 0 ? fmtC(S.budget * 100, true) + ' ₸' : 'нет'}</span></button></div>` +
     '<div class="dayh">Резервная копия</div><div class="grp"><button class="cell v2" id="exp">Сохранить копию (экспорт в JSON)</button>' +
     '<label class="cell v2">Загрузить из копии (импорт JSON)<input class="vh" type="file" id="file" accept=".json,application/json"></label></div>' +
     '<p class="hint">Данные хранятся только на этом телефоне. Раз в месяц сохраняй копию в «Файлы» или iCloud: если удалить иконку с экрана «Домой», данные удалятся вместе с ней. Импорт ничего не стирает – он только добавляет то, чего ещё нет.</p>' +
@@ -1057,6 +1225,14 @@ $('sBody').addEventListener('change', e => {
 });
 $('sBody').addEventListener('click', async e => {
   if (e.target.closest('#exp')) { exportData(); return; }
+  if (e.target.closest('[data-act=budget]')) {
+    const v = await ask('Бюджет на месяц, ₸', S.budget > 0 ? String(S.budget).replace('.', S.dec) : '',
+      {num:true, ok:'Сохранить', ph:'пусто – без бюджета', hint:'Сколько всего планируешь тратить за месяц. На главном экране появится остаток и сумма «можно в день».'});
+    if (v === null) return;
+    if (!v.trim()) S.budget = 0;
+    else { const n = parseNum(v); if (n === null || n < 0) { toast('Не получилось прочитать сумму'); return; } S.budget = n / 100; }
+    saveS(); refresh(); return;
+  }
   const b = e.target.closest('[data-ch]'); if (!b) return;
   const k = b.dataset.ch;
   const opts = k === 'theme' ? Object.entries(THEMES) : k === 'weekStart' ? [[1, WDF[1]], [0, WDF[0]], [6, WDF[6]]] : [[',', 'Запятая: 1 234,56'], ['.', 'Точка: 1 234.56']];
@@ -1076,14 +1252,16 @@ async function exportData() {
   const text = JSON.stringify({app:'finansy', format:2, exported:new Date().toISOString(), accounts:accs, tags, cats, tx:txs}, null, 1);
   const file = new File([text], name, {type:'application/json'});
   // На iPhone открываем стандартное окно «Поделиться» – оттуда «Сохранить в Файлы»
+  const done = () => { S.lastBackup = today(); S.snooze = ''; saveS(); refresh(); };   // запоминаем день копии, чтобы не напоминать зря
   if (navigator.canShare && navigator.canShare({files:[file]})) {
-    try { await navigator.share({files:[file]}); return; }
+    try { await navigator.share({files:[file]}); done(); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  done();
   toast('Копия сохранена: ' + name);
 }
 async function importFile(input) {
@@ -1117,6 +1295,7 @@ async function importData(d) {
       if (okColor(c.color)) e.color = c.color;
       if (c.icon) e.icon = str(c.icon, 12);
       if (c.hidden && fresh) e.hidden = true;
+      if (fresh && Array.isArray(c.quick) && c.quick.length) e.quick = parseQuick(c.quick.join(','));
     }
     if (c.limit > 0 && !(e.limit > 0)) e.limit = +c.limit;
     catMap[c.id] = e.id;
@@ -1148,7 +1327,7 @@ async function importData(d) {
   }
   if (!accs.some(a => a.id === 'main') && txs.some(t => (t.acc || 'main') === 'main')) accs.unshift({id:'main', name:'Основной'});
   await dbWrite('kv', s => { s.put({k:'cats', v:cats}); s.put({k:'tags', v:tags}); s.put({k:'accs', v:accs}); });
-  reindex(); refresh();
+  reindex(); snapDirty = true; refresh();
   return add.length;
 }
 
@@ -1214,7 +1393,7 @@ addEventListener('popstate', () => {
 });
 document.addEventListener('click', e => { if (e.target.closest('[data-back]')) back(); });
 const closeDrawer = () => $('drawer').classList.remove('on');
-$('bMenu').onclick = () => $('drawer').classList.add('on');
+$('bMenu').onclick = () => { $('dTags').hidden = !S.tags; $('drawer').classList.add('on'); };
 $('drawer').querySelector('.bk').onclick = closeDrawer;
 $('drawer').querySelector('.pn').onclick = e => {
   const b = e.target.closest('[data-go]'); if (!b) return;
@@ -1234,13 +1413,41 @@ function refresh() {                                             // перери
   if (form && stack.includes('p-form')) renderForm();
 }
 
+// ---------- Быстрый запуск ----------
+// После каждой отрисовки запоминаем, как выглядит главный экран. При следующем запуске показываем этот снимок сразу,
+// а настоящие данные подставляются через долю секунды, когда база прочитана.
+let snapDirty = false;
+function saveSnap() {
+  try {
+    if (!db) return;                                             // пустой экран до загрузки базы не запоминаем
+    const home = S.per !== 'range' && bounds()[0] === bounds(new Date())[0] && tab === (S.incomeFirst ? 'income' : 'expense');
+    if (!home) { if (snapDirty) localStorage.removeItem('fin-snap'); return; }   // запоминаем только стартовый вид
+    snapDirty = false;
+    localStorage.setItem('fin-snap', JSON.stringify({day:today(), ver:VER, tab, per:S.per, acc:$('accName').textContent, bal:$('bal').textContent,
+      sm:$('bal').classList.contains('sm'), lbl:$('pLbl').textContent, donut:$('donut').innerHTML, ins:$('ins').innerHTML, note:$('mNote').innerHTML, list:$('mList').innerHTML}));
+  } catch (e) {}
+}
+function applySnap() {
+  try {
+    const s = JSON.parse(localStorage.getItem('fin-snap') || 'null');
+    if (!s || s.day !== today() || s.ver !== VER) return false;  // вчерашний снимок не годится: «Сегодня» уже другое
+    tab = s.tab; S.per = s.per;
+    $('accName').textContent = s.acc; $('bal').textContent = s.bal; $('bal').classList.toggle('sm', !!s.sm);
+    for (const x of $('mTabs').children) x.classList.toggle('on', x.dataset.t === tab);
+    for (const x of $('pers').children) x.classList.toggle('on', x.dataset.p === S.per);
+    $('pLbl').textContent = s.lbl; $('pNext').style.visibility = 'hidden';
+    $('donut').innerHTML = s.donut; $('ins').innerHTML = s.ins; $('mNote').innerHTML = s.note; $('mList').innerHTML = s.list;
+    return true;
+  } catch (e) { return false; }
+}
+
 // ---------- Запуск ----------
 async function init() {
   try {
-    db = await openDB();
-    const [t, kv] = await Promise.all([dbAll('tx'), dbAll('kv')]);
-    const K = {}; for (const x of kv) K[x.k] = x.v;
-    txs = t; sortTx();
+    const B = await BOOT;
+    db = B.db;
+    const K = {}; for (const x of B.kv) K[x.k] = x.v;
+    txs = B.tx; sortTx();
     if (K.settings) Object.assign(S, K.settings);
     if (Array.isArray(K.accs) && K.accs.length) accs = K.accs;
     if (Array.isArray(K.tags)) tags = K.tags;
@@ -1263,7 +1470,8 @@ async function init() {
   if (S.openAdd) openForm();
 }
 document.querySelectorAll('[data-i]').forEach(e => { e.innerHTML = svg(U[e.dataset.i]); });
-reindex(); renderMain();   // сразу рисуем пустой экран, не дожидаясь базы – чтобы старт был мгновенным
+reindex();
+if (!applySnap()) renderMain();   // сразу показываем главный экран таким, каким он был в прошлый раз; если снимка нет – пустой
 init();
 
 // Если приложение долго было в фоне – обновить «Сегодня/Вчера» и итоги
