@@ -201,6 +201,10 @@ input{-webkit-user-select:text;user-select:text}
 .sw:checked{background:var(--brand)}
 .sw:checked::after{transform:translateX(18px)}
 .hint{color:var(--dim);font-size:13px;line-height:1.4;margin:8px 6px 0}
+.hint b{color:var(--tx);font-weight:600}
+.lb{display:block;font-size:13px;color:var(--dim);margin:12px 4px 5px}
+.pri:disabled{opacity:.55}
+.wrap small{white-space:normal}
 .vh{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 
 /* Боковое меню */
@@ -294,6 +298,12 @@ div.row:active{background:none}
   <div class="body" id="sBody"></div>
 </section>
 
+<!-- Облачная копия (открывается из настроек) -->
+<section class="pg" id="p-cloud">
+  <header class="hdr"><div class="bar"><button class="ib" data-back data-i="back" aria-label="Назад"></button><h2>Облачная копия</h2><span class="ib"></span></div></header>
+  <div class="body" id="clBody"></div>
+</section>
+
 <!-- Категории -->
 <section class="pg" id="p-cats">
   <header class="hdr">
@@ -359,7 +369,7 @@ div.row:active{background:none}
 
 <script>
 'use strict';
-const VER = '1.2';
+const VER = '1.3';
 const $ = id => document.getElementById(id);
 
 // ---------- Значки (собственная отрисовка, сетка 24×24, белые линии) ----------
@@ -541,7 +551,7 @@ function dbWrite(store, fn) {
     t.onerror = t.onabort = () => no(t.error);
   });
 }
-const saveKV = (k, v) => dbWrite('kv', s => s.put({k, v})).catch(() => toast('Не удалось сохранить изменения'));
+const saveKV = (k, v) => { if (k !== 'settings') cloudTouch(); return dbWrite('kv', s => s.put({k, v})).catch(() => toast('Не удалось сохранить изменения')); };
 function saveS() { saveKV('settings', S); try { localStorage.setItem('fin-theme', S.theme); } catch (e) {} }
 
 // ---------- Расчёты ----------
@@ -660,6 +670,7 @@ function dueRegular(now) {
 }
 function backupDue() {                                           // пора ли напомнить о резервной копии
   const td = today();
+  if (CL && CL.token && !CL.err) return false;                      // работает облачная копия – ручная не нужна
   if (txs.length < 30) return false;
   if (S.snooze && daysBetween(S.snooze, td) <= 7) return false;
   return !S.lastBackup || daysBetween(S.lastBackup, td) > 30;
@@ -751,10 +762,13 @@ function renderNotes() {
   if (backupDue()) h += '<div class="rows"><div class="row"><span class="nm"><span>Сохрани копию данных</span><small>' +
     (S.lastBackup ? 'последняя – ' + (daysBetween(S.lastBackup, today()) - 1) + ' дн. назад' : 'ещё ни разу не сохранялась') +
     '</small></span><button class="mini" data-bk="1">Сохранить</button><button class="ib dk" data-bk="0" aria-label="Напомнить через неделю">' + svg(U.close) + '</button></div></div>';
+  if (CL && CL.err) h += '<div class="rows"><div class="row wrap"><span class="nm"><span>Облачная копия не работает</span><small>' + esc(CL.err) +
+    '</small></span><button class="mini" data-cl="1">Открыть</button></div></div>';
   $('mNote').innerHTML = h;
 }
 $('mNote').onclick = e => {
   const due = e.target.closest('[data-due]'), skip = e.target.closest('[data-skip]'), bk = e.target.closest('[data-bk]');
+  if (e.target.closest('[data-cl]')) { openCloud(); return; }
   if (due) {                                                     // записать регулярный платёж сегодняшним числом
     const d = dueList[+due.dataset.due]; if (!d) return;
     const src = d.t, now = Date.now();
@@ -1081,7 +1095,7 @@ function saveForm() {
 async function putTx(t, mode) {
   try { await dbWrite('tx', s => s.put(t)); }
   catch (e) { toast('Не удалось сохранить операцию'); return; }
-  txs = txs.filter(x => x.id !== t.id); txs.push(t); sortTx(); snapDirty = true; refresh();
+  txs = txs.filter(x => x.id !== t.id); txs.push(t); sortTx(); snapDirty = true; cloudTouch(); refresh();
   const warn = limitNote(t);                                     // предупреждение о лимите показываем всегда
   if (mode === 'restore') toast('Операция возвращена');
   else if (mode === 'edit') { if (S.undo || warn) toast('Изменения сохранены' + warn); }
@@ -1090,7 +1104,7 @@ async function putTx(t, mode) {
 async function delTx(t, undo) {
   try { await dbWrite('tx', s => s.delete(t.id)); }
   catch (e) { toast('Не удалось удалить операцию'); return; }
-  txs = txs.filter(x => x.id !== t.id); snapDirty = true; refresh();
+  txs = txs.filter(x => x.id !== t.id); snapDirty = true; cloudTouch(); refresh();
   if (undo) toast('Ввод отменён');
   else toast('Операция удалена', 'Вернуть', () => putTx(t, 'restore'), 5000);   // «Вернуть» показываем всегда: удаление без подтверждения, это единственная страховка
 }
@@ -1225,7 +1239,8 @@ function renderSet() {
     sw('undo', 'Сообщение после записи', 'плашка внизу с кнопкой «Отменить»') + '</div>' +
     '<div class="dayh">Бюджет</div><div class="grp"><button class="cell" data-act="budget"><span>Бюджет на месяц<small>покажу, сколько осталось и сколько можно тратить в день</small></span>' +
     `<span class="v">${S.budget > 0 ? fmtC(S.budget * 100, true) + ' ₸' : 'нет'}</span></button></div>` +
-    '<div class="dayh">Резервная копия</div><div class="grp"><button class="cell v2" id="exp">Сохранить копию (экспорт в JSON)</button>' +
+    '<div class="dayh">Резервная копия</div><div class="grp"><button class="cell" data-act="cloud"><span>Облачная копия (GitHub)<small>сама сохраняется после каждого изменения</small></span>' +
+    `<span class="v">${cloudStatus()}</span></button><button class="cell v2" id="exp">Сохранить копию (экспорт в JSON)</button>` +
     '<label class="cell v2">Загрузить из копии (импорт JSON)<input class="vh" type="file" id="file" accept=".json,application/json"></label></div>' +
     '<p class="hint">Данные хранятся только на этом телефоне. Раз в месяц сохраняй копию в «Файлы» или iCloud: если удалить иконку с экрана «Домой», данные удалятся вместе с ней. Импорт ничего не стирает – он только добавляет то, чего ещё нет.</p>' +
     '<div class="dayh">Проверка</div><div class="grp">' + info('Режим запуска', ST.mode) + info('Работа без интернета', ST.off) + info('Время запуска', ST.time) + info('Операций в базе', txs.length) + '</div>' +
@@ -1238,6 +1253,7 @@ $('sBody').addEventListener('change', e => {
 });
 $('sBody').addEventListener('click', async e => {
   if (e.target.closest('#exp')) { exportData(); return; }
+  if (e.target.closest('[data-act=cloud]')) { openCloud(); return; }
   if (e.target.closest('[data-act=budget]')) {
     const v = await ask('Бюджет на месяц, ₸', S.budget > 0 ? String(S.budget).replace('.', S.dec) : '',
       {num:true, ok:'Сохранить', ph:'пусто – без бюджета', hint:'Сколько всего планируешь тратить за месяц. На главном экране появится остаток и сумма «можно в день».'});
@@ -1262,8 +1278,7 @@ function applyTheme() {
 // ---------- Резервная копия ----------
 async function exportData() {
   const name = 'finansy-' + today() + '.json';
-  const text = JSON.stringify({app:'finansy', format:2, exported:new Date().toISOString(), accounts:accs, tags, cats, tx:txs}, null, 1);
-  const file = new File([text], name, {type:'application/json'});
+  const file = new File([packData()], name, {type:'application/json'});
   // На iPhone открываем стандартное окно «Поделиться» – оттуда «Сохранить в Файлы»
   const done = () => { S.lastBackup = today(); S.snooze = ''; saveS(); refresh(); };   // запоминаем день копии, чтобы не напоминать зря
   if (navigator.canShare && navigator.canShare({files:[file]})) {
@@ -1280,9 +1295,217 @@ async function exportData() {
 async function importFile(input) {
   const f = input.files[0]; input.value = '';
   if (!f) return;
-  try { const n = await importData(JSON.parse(await f.text())); toast(n ? 'Добавлено операций: ' + n : 'В файле нет новых операций', '', null, 4000); }
-  catch (err) { toast('Не удалось прочитать файл копии', '', null, 4000); }
+  try {
+    let d = JSON.parse(await f.text());
+    if (d && d.enc) {                                            // зашифрованная копия, скачанная из облака
+      const pass = (CL && CL.pass) || await ask('Пароль от копии', '', {max:60, ok:'Открыть'});
+      if (!pass) return;
+      try { d = JSON.parse(await decText(d, pass)); } catch (e) { toast('Пароль не подходит к этой копии', '', null, 4000); return; }
+    }
+    const n = await importData(d);
+    toast(n ? 'Добавлено операций: ' + n : 'В файле нет новых операций', '', null, 4000);
+  } catch (err) { toast('Не удалось прочитать файл копии', '', null, 4000); }
 }
+const packData = () => JSON.stringify({app:'finansy', format:2, exported:new Date().toISOString(), accounts:accs, tags, cats, tx:txs}, null, 1);
+
+// ---------- Облачная копия в закрытом репозитории GitHub ----------
+// После каждого изменения приложение само кладёт файл с данными в репозиторий пользователя.
+// Ключ доступа хранится только в базе телефона (запись «cloud»), в резервные копии не попадает
+// и отправляется только на api.github.com.
+const GH = 'https://api.github.com', CL_FILE = 'finansy-backup.json', KDF_ITER = 150000;
+let CL = null;                                                    // {repo, token, pass, sha, at, err, dirty, off}
+let cloudT = 0, pushing = false, pushAgain = false, cloudBusy = false, rev = 0;
+const uerr = m => Object.assign(new Error(m), {user:m});
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = s => { const b = atob(String(s).replace(/\s/g, '')), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+const clPath = () => '/repos/' + CL.repo + '/contents/' + CL_FILE;
+const saveCloud = () => dbWrite('kv', s => { if (CL) s.put({k:'cloud', v:CL}); else s.delete('cloud'); }).catch(() => {});
+
+async function gh(method, path, body, accept) {                  // один запрос к GitHub
+  let r;
+  try {
+    r = await fetch(GH + path, {method, cache:'no-store', body:body ? JSON.stringify(body) : undefined,
+      headers:Object.assign({Accept:accept || 'application/vnd.github+json', Authorization:'Bearer ' + CL.token}, body ? {'Content-Type':'application/json'} : {})});
+  } catch (e) { throw Object.assign(new Error('нет связи'), {net:true}); }
+  const text = await r.text();
+  if (r.ok && accept && accept.includes('raw')) return text;
+  let j = null; try { j = text ? JSON.parse(text) : null; } catch (e) {}
+  if (!r.ok) throw Object.assign(new Error((j && j.message) || 'ошибка'), {status:r.status});
+  return j;
+}
+function ghErr(e) {                                              // ошибку GitHub – человеческими словами
+  if (e.user) return e.user;
+  if (e.net) return 'нет связи с GitHub';
+  if (e.status === 401) return 'ключ доступа не подходит или истёк его срок';
+  if (e.status === 404) return 'репозиторий не найден или у ключа нет к нему доступа';
+  if (e.status === 403) return 'GitHub отказал в доступе: ' + e.message;
+  return 'GitHub ответил ' + (e.status || '') + ': ' + e.message;
+}
+// Шифрование паролем (необязательное): AES-256, ключ получается из пароля. Без пароля файл не прочитать никому.
+async function aesKey(pass, salt, iter) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:iter, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt', 'decrypt']);
+}
+async function encText(text, pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:'AES-GCM', iv}, await aesKey(pass, salt, KDF_ITER), new TextEncoder().encode(text));
+  return JSON.stringify({app:'finansy', enc:'AES-GCM-256', kdf:'PBKDF2-SHA256', iter:KDF_ITER, salt:b64(salt), iv:b64(iv), data:b64(new Uint8Array(ct))});
+}
+async function decText(d, pass) {
+  const key = await aesKey(pass, unb64(d.salt), Math.min(+d.iter || KDF_ITER, 2e6));
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM', iv:unb64(d.iv)}, key, unb64(d.data)));
+}
+
+async function cloudGet() {                                      // прочитать файл копии из облака: {sha, text} или null, если его ещё нет
+  let j;
+  try { j = await gh('GET', clPath(), null, 'application/vnd.github.object+json'); }
+  catch (e) { if (e.status === 404) return null; throw e; }
+  if (!j || j.type !== 'file') throw uerr('в репозитории под именем ' + CL_FILE + ' лежит не файл');
+  let text = '';
+  if (j.content) text = new TextDecoder().decode(unb64(j.content));
+  else if (j.size > 0) text = await gh('GET', clPath(), null, 'application/vnd.github.raw+json');   // файлы больше 1 МБ отдаются только так
+  return {sha:j.sha, text};
+}
+async function cloudMerge() {                                    // забрать копию из облака и добавить в телефон то, чего в нём нет
+  const cur = await cloudGet();
+  if (!cur) { CL.sha = ''; return {n:0, count:-1}; }
+  if (!cur.text.trim()) { CL.sha = cur.sha; return {n:0, count:0}; }
+  let d;
+  try { d = JSON.parse(cur.text); } catch (e) { throw uerr('в облаке лежит файл другого формата – не трогаю его'); }
+  if (d && d.enc) {
+    if (!CL.pass) throw uerr('копия в облаке зашифрована – нужен пароль');
+    try { d = JSON.parse(await decText(d, CL.pass)); } catch (e) { throw uerr('пароль шифрования не подходит к копии в облаке'); }
+  }
+  if (!d || d.app !== 'finansy' || !Array.isArray(d.tx)) throw uerr('в облаке лежит файл другого формата – не трогаю его');
+  cloudBusy = true;
+  let n = 0;
+  try { n = await importData(d); } finally { cloudBusy = false; }
+  CL.sha = cur.sha;
+  return {n, count:d.tx.length};
+}
+async function cloudPut() {                                      // записать текущие данные в облако (одна попытка)
+  const r = rev, plain = packData(), text = CL.pass ? await encText(plain, CL.pass) : plain;
+  const res = await gh('PUT', clPath(), Object.assign({message:'Копия: операций ' + txs.length, content:b64(new TextEncoder().encode(text))}, CL.sha ? {sha:CL.sha} : {}));
+  CL.sha = res.content.sha; CL.at = Date.now(); CL.err = ''; CL.off = false; CL.dirty = rev !== r;
+}
+function cloudFail(e, manual) {
+  if (e.net) { CL.off = true; CL.err = ''; if (manual) toast('Нет связи с GitHub – отправлю, когда появится интернет', '', null, 4000); }
+  else { CL.err = ghErr(e); if (manual) toast('Не получилось: ' + CL.err, '', null, 6000); }
+}
+async function cloudPush(manual) {                               // автоматическая и ручная отправка
+  if (!CL || !CL.token) return;
+  if (pushing) { pushAgain = true; return; }
+  pushing = true; clearTimeout(cloudT);
+  try {
+    try { await cloudPut(); }
+    catch (e) {
+      if (e.status !== 409 && e.status !== 422) throw e;
+      await cloudMerge(); await cloudPut();                      // в облаке оказалась другая версия файла: сначала объединяем, потом пишем
+    }
+    if (manual === true) toast('Копия сохранена в облаке');
+  } catch (e) { cloudFail(e, manual === true); }
+  pushing = false;
+  await saveCloud(); cloudUI();
+  if (CL && (pushAgain || CL.dirty && !CL.off && !CL.err)) { clearTimeout(cloudT); cloudT = setTimeout(cloudPush, 4000); }   // пока отправляли, данные снова изменились
+  pushAgain = false;
+}
+async function cloudPull() {                                     // кнопка «Загрузить из облака»
+  if (!CL || !CL.token || pushing) return;
+  pushing = true;
+  try {
+    const m = await cloudMerge();
+    if (CL.dirty || m.n || m.count !== txs.length) await cloudPut();
+    toast(m.n ? 'Из облака добавлено операций: ' + m.n : 'В облаке нет ничего нового', '', null, 4000);
+  } catch (e) { cloudFail(e, true); }
+  pushing = false;
+  await saveCloud(); cloudUI();
+}
+async function cloudConnect(repo, token, pass) {                 // первое подключение: проверяем доступ, забираем старую копию, пишем свежую
+  const prev = CL;
+  CL = {repo, token, pass:pass || '', sha:'', at:0, err:'', dirty:true, off:false};
+  try {
+    if (pass && !(window.crypto && crypto.subtle)) throw uerr('шифрование в этом браузере недоступно – оставь пароль пустым');
+    const info = await gh('GET', '/repos/' + repo);
+    if (!info || info.private !== true) throw uerr('этот репозиторий открытый – его содержимое видят все. Нужен закрытый (Private)');
+    const m = await cloudMerge();
+    await cloudPut();
+    await saveCloud();
+    return m.n;
+  } catch (e) { CL = prev; throw e; }
+}
+function cloudTouch() {                                          // данные изменились – через несколько секунд отправим копию
+  if (!CL || !CL.token || cloudBusy) return;
+  rev++;
+  if (!CL.dirty) { CL.dirty = true; saveCloud(); }
+  clearTimeout(cloudT); cloudT = setTimeout(cloudPush, 4000);
+}
+function whenLabel(ts) {
+  const d = new Date(ts), t = pad2(d.getHours()) + ':' + pad2(d.getMinutes()), s = ymd(d);
+  return s === today() ? 'сегодня в ' + t : s === ymd(addDays(new Date(), -1)) ? 'вчера в ' + t : d.getDate() + ' ' + MG[d.getMonth()];
+}
+function cloudStatus() {
+  if (!CL || !CL.token) return 'выключена';
+  if (CL.err) return 'ошибка';
+  if (pushing) return 'отправляется…';
+  if (CL.dirty) return CL.off ? 'ждёт интернета' : 'ждёт отправки';
+  return CL.at ? 'сохранено ' + whenLabel(CL.at) : 'подключена';
+}
+function cloudUI() {                                             // обновить всё, где виден статус копии
+  if (stack.includes('p-cloud')) renderCloud();
+  if (stack.includes('p-set')) renderSet();
+  renderNotes();
+}
+function openCloud() { renderCloud(); $('clBody').scrollTop = 0; openPage('p-cloud'); }
+function renderCloud() {
+  const el = $('clBody'), row = (a, b) => `<div class="cell"><span>${a}</span><span class="v" style="color:var(--dim)">${esc(b)}</span></div>`;
+  if (CL && CL.token) {
+    el.innerHTML = '<div class="grp">' + row('Репозиторий', CL.repo) + row('Шифрование паролем', CL.pass ? 'включено' : 'нет') + row('Состояние', cloudStatus()) + '</div>' +
+      (CL.err ? `<p class="hint red">Ошибка: ${esc(CL.err)}.</p>` : '') +
+      '<button class="pri" id="clNow">Сохранить сейчас</button><button class="lnk" id="clPull">Загрузить из облака</button><button class="lnk red" id="clOff">Отключить</button>' +
+      '<p class="hint">Копия отправляется сама через несколько секунд после каждого изменения. «Загрузить из облака» добавляет в телефон операции, которых в нём нет, – ничего не стирая.</p>' +
+      '<p class="hint">Ключ доступа хранится только в этом телефоне. При отключении он стирается из телефона, а копии в репозитории остаются.</p>';
+    return;
+  }
+  el.innerHTML = '<p class="hint" style="margin-top:2px">Приложение будет само сохранять копию данных в твой закрытый репозиторий на GitHub. Если телефон потеряется или иконка удалится, данные можно будет вернуть.</p>' +
+    '<label class="lb" for="clRepo">Закрытый репозиторий</label><input id="clRepo" class="inp" placeholder="логин/название, например ivan/finansy-data" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">' +
+    '<label class="lb" for="clTok">Ключ доступа (token)</label><input id="clTok" class="inp" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">' +
+    '<label class="lb" for="clPass">Пароль шифрования – необязательно</label><input id="clPass" class="inp" type="password" placeholder="пусто – без шифрования" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false">' +
+    '<button class="pri" id="clGo" style="margin-top:14px">Подключить</button><p class="hint red" id="clMsg"></p>' +
+    '<p class="hint"><b>Про пароль.</b> С паролем файл в облаке не прочитает никто, даже GitHub. Но если пароль забыть, копию не открыть – запиши его.</p>' +
+    '<div class="dayh">Как получить ключ</div><p class="hint" style="margin-top:0">1. На github.com создай новый репозиторий: тип <b>Private</b>, галочка <b>Add a README file</b>.<br>' +
+    '2. Нажми на свой аватар → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>.<br>' +
+    '3. В <b>Repository access</b> выбери <b>Only select repositories</b> и отметь этот репозиторий.<br>' +
+    '4. В <b>Permissions</b> открой <b>Repository permissions</b> и для <b>Contents</b> поставь <b>Read and write</b>.<br>' +
+    '5. Нажми <b>Generate token</b>, скопируй ключ и вставь его сюда.</p>';
+}
+$('clBody').addEventListener('click', async e => {
+  const id = e.target.id;
+  if (id === 'clNow') cloudPush(true);
+  else if (id === 'clPull') cloudPull();
+  else if (id === 'clOff') {
+    if (pushing) { toast('Подожди пару секунд – идёт отправка'); return; }
+    const v = await choose('Отключить облачную копию?', [['y', 'Да, отключить'], ['n', 'Оставить']], 'n');
+    if (v !== 'y') return;
+    clearTimeout(cloudT); CL = null; await saveCloud(); cloudUI(); toast('Облачная копия отключена');
+  } else if (id === 'clGo') {
+    const repo = $('clRepo').value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+    const token = $('clTok').value.trim(), pass = $('clPass').value, msg = $('clMsg'), btn = $('clGo');
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { msg.textContent = 'Репозиторий впиши как логин/название, например ivan/finansy-data.'; return; }
+    if (!token) { msg.textContent = 'Вставь ключ доступа.'; return; }
+    if (!/^[\x21-\x7e]+$/.test(token)) { msg.textContent = 'В ключе есть пробелы или лишние символы – скопируй его ещё раз целиком.'; return; }
+    msg.textContent = ''; btn.disabled = true; btn.textContent = 'Проверяю…';
+    try {
+      const n = await cloudConnect(repo, token, pass);
+      cloudUI();
+      toast(n ? 'Подключено. Из облака добавлено операций: ' + n : 'Подключено, копия сохранена', '', null, 4000);
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Подключить';
+      msg.textContent = 'Не получилось: ' + ghErr(err) + '.';
+    }
+  }
+});
+addEventListener('online', () => { if (CL && CL.dirty) cloudPush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && CL && CL.dirty && !pushing) cloudPush(); });   // уходим из приложения – отправляем сразу
 async function importData(d) {
   const list = Array.isArray(d) ? d : d && d.tx;
   if (!Array.isArray(list)) throw new Error('не тот файл');
@@ -1340,7 +1563,7 @@ async function importData(d) {
   }
   if (!accs.some(a => a.id === 'main') && txs.some(t => (t.acc || 'main') === 'main')) accs.unshift({id:'main', name:'Основной'});
   await dbWrite('kv', s => { s.put({k:'cats', v:cats}); s.put({k:'tags', v:tags}); s.put({k:'accs', v:accs}); });
-  reindex(); snapDirty = true; refresh();
+  reindex(); snapDirty = true; cloudTouch(); refresh();
   return add.length;
 }
 
@@ -1479,6 +1702,7 @@ async function init() {
     if (K.settings) Object.assign(S, K.settings);
     if (Array.isArray(K.accs) && K.accs.length) accs = K.accs;
     if (Array.isArray(K.tags)) tags = K.tags;
+    if (K.cloud && K.cloud.token) CL = K.cloud;                   // подключённая облачная копия
     let dirty = true;
     if (Array.isArray(K.cats) && K.cats.length) {
       cats = K.cats; dirty = false;
@@ -1496,6 +1720,7 @@ async function init() {
   ST.time = Math.round(performance.now()) + ' мс';
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // просим телефон не очищать наши данные
   if (S.openAdd) openForm();
+  if (CL && CL.dirty) setTimeout(cloudPush, 1500);                 // с прошлого раза осталась неотправленная копия – отправляем
 }
 document.querySelectorAll('[data-i]').forEach(e => { e.innerHTML = svg(U[e.dataset.i]); });
 reindex();
