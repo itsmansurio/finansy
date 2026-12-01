@@ -232,10 +232,15 @@ input{-webkit-user-select:text;user-select:text}
 .icg .ci{width:100%;height:auto;aspect-ratio:1;background:var(--c);opacity:.5}
 .icg .ci.sel{opacity:1;box-shadow:0 0 0 2.5px var(--bg),0 0 0 5px var(--tx)}
 
-/* Всплывающее сообщение сверху */
-#toast{position:absolute;z-index:10;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 6px);min-height:48px;padding:6px 6px 6px 16px;border-radius:14px;background:#2f3533;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;line-height:1.3;white-space:pre-line;transform:translateY(-150%);opacity:0;pointer-events:none;transition:transform .22s,opacity .22s}
+/* Всплывающее сообщение: небольшая плашка внизу слева от кнопки «+», баланс и диаграмму не закрывает.
+   Убирается крестиком, касанием или смахиванием. Пока открыта форма или шторка – показывается сверху, чтобы не закрывать клавиатуру. */
+#toast{position:absolute;z-index:10;left:12px;right:90px;bottom:calc(env(safe-area-inset-bottom) + 22px);min-height:44px;padding:4px 2px 4px 14px;border-radius:14px;background:#2f3533;color:#fff;box-shadow:0 6px 20px rgba(0,0,0,.3);display:flex;align-items:center;gap:2px;font-size:14px;line-height:1.3;white-space:pre-line;transform:translateY(170%);opacity:0;pointer-events:none;transition:transform .2s,opacity .2s;touch-action:none}
+#toast.top{bottom:auto;top:calc(env(safe-area-inset-top) + 6px);right:12px;transform:translateY(-170%)}
 #toast.on{transform:none;opacity:1;pointer-events:auto}
-#toastB{color:#ffd35c;font-weight:600;height:40px;padding:0 12px;white-space:nowrap}
+#toastT{flex:1;min-width:0;padding:6px 0}
+#toastB{color:#ffd35c;font-weight:600;height:36px;padding:0 8px;white-space:nowrap}
+#toastX{width:32px;height:36px;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.6);flex-shrink:0}
+#toastX .i{width:16px;height:16px}
 
 /* Перелистывание периода свайпом: новое содержимое въезжает сбоку */
 @keyframes inL{from{transform:translateX(30px);opacity:.1}}
@@ -350,11 +355,11 @@ div.row:active{background:none}
 </nav></div>
 
 <div id="sheet"><div class="bk"></div><div class="pn" id="shC"></div></div>
-<div id="toast" role="status"><span id="toastT"></span><button id="toastB"></button></div>
+<div id="toast" role="status"><span id="toastT"></span><button id="toastB"></button><button id="toastX" data-i="close" aria-label="Закрыть сообщение"></button></div>
 
 <script>
 'use strict';
-const VER = '1.1';
+const VER = '1.2';
 const $ = id => document.getElementById(id);
 
 // ---------- Значки (собственная отрисовка, сетка 24×24, белые линии) ----------
@@ -461,7 +466,7 @@ const defCats = () => DEF.map(([id, name, type]) => Object.assign({id, name, typ
 
 // ---------- Состояние ----------
 const S_DEF = {theme:'light', weekStart:1, dec:',', noRound:true, showAdj:true, compact:true, incomeFirst:false, quick:true, openAdd:false, per:'month', acc:'all',
-  tags:false, budget:0, lastBackup:'', snooze:'', skip:[]};
+  tags:false, budget:0, lastBackup:'', snooze:'', skip:[], undo:true, hideBal:false};
 let S = Object.assign({}, S_DEF);
 let db = null, txs = [], cats = defCats(), tags = [], accs = [{id:'main', name:'Основной'}];
 let CM = new Map();              // быстрый поиск категории по коду
@@ -471,7 +476,7 @@ let range = null;                // свой период {from,to}
 let catTab = 'expense';
 let form = null;                 // открытая форма операции
 let F = {type:'all', q:'', cat:null, from:null, to:null, label:''};  // фильтр списка операций
-let shown = 150, toastTimer = 0, sheetDismiss = null, popping = 0;
+let shown = 150, toastTimer = 0, sheetDismiss = null, popping = 0, peek = false, peekT = 0;
 const stack = [];                // открытые экраны поверх главного
 const ST = {mode:'…', off:'Настраивается…', time:'…'};
 
@@ -713,8 +718,8 @@ function insight(st, f, t) {                                     // подска
 function renderMain() {
   if (S.acc !== 'all' && !accs.some(a => a.id === S.acc)) S.acc = 'all';
   $('accName').textContent = S.acc === 'all' ? (accs.length > 1 ? 'Все счета' : accs[0].name) : accName(S.acc);
-  const b = money(balance(S.acc));
-  $('bal').textContent = b; $('bal').classList.toggle('sm', b.length > 15);
+  const b = money(balance(S.acc)), hid = S.hideBal && !peek;     // баланс можно спрятать в настройках; касание показывает его на 3 секунды
+  $('bal').textContent = hid ? '••••• ₸' : b; $('bal').classList.toggle('sm', !hid && b.length > 15);
   for (const x of $('mTabs').children) x.classList.toggle('on', x.dataset.t === tab);
   for (const x of $('pers').children) x.classList.toggle('on', x.dataset.p === S.per);
   const [f, t] = bounds();
@@ -814,6 +819,11 @@ $('mList').onclick = e => {
 $('bOps').onclick = () => { F = {type:'all', q:'', cat:null, from:null, to:null, label:''}; openOps(); };
 $('fab').onclick = () => openForm();
 $('bAcc').onclick = () => accSheet();
+$('bal').onclick = () => {                                       // спрятанный баланс: коснулся – показался на 3 секунды
+  if (!S.hideBal) return;
+  peek = true; renderMain();
+  clearTimeout(peekT); peekT = setTimeout(() => { peek = false; renderMain(); }, 3000);
+};
 $('bAdj').onclick = async () => {                                // карандаш: выставить фактический остаток
   const acc = S.acc !== 'all' ? S.acc : accs.length === 1 ? accs[0].id : null;
   if (!acc) { toast('Сначала выбери один счёт'); return; }
@@ -1072,16 +1082,17 @@ async function putTx(t, mode) {
   try { await dbWrite('tx', s => s.put(t)); }
   catch (e) { toast('Не удалось сохранить операцию'); return; }
   txs = txs.filter(x => x.id !== t.id); txs.push(t); sortTx(); snapDirty = true; refresh();
+  const warn = limitNote(t);                                     // предупреждение о лимите показываем всегда
   if (mode === 'restore') toast('Операция возвращена');
-  else if (mode === 'edit') toast('Изменения сохранены' + limitNote(t));
-  else toast(opTitle(t) + limitNote(t), 'Отменить', () => delTx(t, true), 6000);
+  else if (mode === 'edit') { if (S.undo || warn) toast('Изменения сохранены' + warn); }
+  else if (S.undo || warn) toast(opTitle(t) + warn, 'Отменить', () => delTx(t, true), warn ? 6000 : 4000);
 }
 async function delTx(t, undo) {
   try { await dbWrite('tx', s => s.delete(t.id)); }
   catch (e) { toast('Не удалось удалить операцию'); return; }
   txs = txs.filter(x => x.id !== t.id); snapDirty = true; refresh();
   if (undo) toast('Ввод отменён');
-  else toast('Операция удалена', 'Вернуть', () => putTx(t, 'restore'), 7000);
+  else toast('Операция удалена', 'Вернуть', () => putTx(t, 'restore'), 5000);   // «Вернуть» показываем всегда: удаление без подтверждения, это единственная страховка
 }
 
 // ---------- Категории ----------
@@ -1207,9 +1218,11 @@ function renderSet() {
   $('sBody').innerHTML =
     '<div class="dayh" style="margin-top:4px">Вид</div><div class="grp">' + ch('theme', 'Тема', THEMES[S.theme]) + ch('weekStart', 'Первый день недели', WDF[S.weekStart]) +
     ch('dec', 'Десятичный разделитель', S.dec === ',' ? 'Запятая' : 'Точка') + sw('noRound', 'Не округлять', 'показывать тиыны: 1 234,56 ₸') +
+    sw('hideBal', 'Скрывать баланс', 'вверху вместо суммы точки; касание показывает её на 3 секунды') +
     sw('showAdj', 'Показ корректировок счёта') + sw('compact', 'Компактный вид списка операций') + sw('incomeFirst', 'Доходы в приоритете', 'открывать вкладку «Доходы» первой') + '</div>' +
     '<div class="dayh">Ввод</div><div class="grp">' + sw('quick', 'Сохранять касанием категории', 'набрал сумму → коснулся категории → записано') +
-    sw('openAdd', 'Сразу открывать ввод', 'при запуске приложения') + sw('tags', 'Теги в форме ввода', 'короткие пометки к операциям') + '</div>' +
+    sw('openAdd', 'Сразу открывать ввод', 'при запуске приложения') + sw('tags', 'Теги в форме ввода', 'короткие пометки к операциям') +
+    sw('undo', 'Сообщение после записи', 'плашка внизу с кнопкой «Отменить»') + '</div>' +
     '<div class="dayh">Бюджет</div><div class="grp"><button class="cell" data-act="budget"><span>Бюджет на месяц<small>покажу, сколько осталось и сколько можно тратить в день</small></span>' +
     `<span class="v">${S.budget > 0 ? fmtC(S.budget * 100, true) + ' ₸' : 'нет'}</span></button></div>` +
     '<div class="dayh">Резервная копия</div><div class="grp"><button class="cell v2" id="exp">Сохранить копию (экспорт в JSON)</button>' +
@@ -1367,16 +1380,31 @@ function ask(title, val, o) {                                    // коротк
     try { i.focus({preventScroll:true}); i.select(); } catch (e) {}
   });
 }
-function hideToast() { $('toast').classList.remove('on'); }
+function hideToast() { $('toast').classList.remove('on'); clearTimeout(toastTimer); }
 function toast(text, btn, fn, ms) {
+  const el = $('toast'), b = $('toastB');
+  // Обычно сообщение внизу; если открыта форма операции или шторка – сверху, чтобы не закрывать клавиатуру и кнопки
+  const top = $('sheet').classList.contains('on') || (stack.includes('p-form') && !popping);
+  if (el.classList.contains('top') !== top) {                    // переставляем без анимации, чтобы плашка не пролетала через экран
+    el.style.transition = 'none'; el.classList.remove('on'); el.classList.toggle('top', top); void el.offsetWidth; el.style.transition = '';
+  }
   $('toastT').textContent = text;
-  const b = $('toastB');
   b.textContent = btn || ''; b.hidden = !btn;
   b.onclick = () => { hideToast(); if (fn) fn(); };
-  $('toast').classList.add('on');
+  el.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, ms || (btn ? 5000 : 2400));
+  toastTimer = setTimeout(hideToast, ms || (btn ? 4000 : 2400));
 }
+// Сообщение можно убрать сразу: крестиком, касанием по тексту или смахнув в любую сторону
+$('toastX').onclick = hideToast;
+$('toastT').onclick = hideToast;
+let tsw = null;
+$('toast').addEventListener('touchstart', e => { const t = e.touches[0]; tsw = {x:t.clientX, y:t.clientY}; }, {passive:true});
+$('toast').addEventListener('touchmove', e => {
+  if (!tsw) return;
+  const t = e.touches[0];
+  if (Math.abs(t.clientX - tsw.x) > 22 || Math.abs(t.clientY - tsw.y) > 14) { tsw = null; hideToast(); }
+}, {passive:true});
 
 // ---------- Переходы между экранами (работает и жест «назад» от края экрана) ----------
 function openPage(id) {
@@ -1419,7 +1447,7 @@ function refresh() {                                             // перери
 let snapDirty = false;
 function saveSnap() {
   try {
-    if (!db) return;                                             // пустой экран до загрузки базы не запоминаем
+    if (!db || peek) return;                                     // пустой экран до загрузки базы и на время показанный баланс не запоминаем
     const home = S.per !== 'range' && bounds()[0] === bounds(new Date())[0] && tab === (S.incomeFirst ? 'income' : 'expense');
     if (!home) { if (snapDirty) localStorage.removeItem('fin-snap'); return; }   // запоминаем только стартовый вид
     snapDirty = false;
