@@ -152,6 +152,23 @@ input{-webkit-user-select:text;user-select:text}
 .compact .nm>span{flex-shrink:0;max-width:62%}
 .compact .nm small{flex:1;min-width:0}
 .empty{color:var(--dim);text-align:center;padding:50px 20px;line-height:1.5}
+/* Ежемесячные платежи: круглая галочка, подпись со сроком */
+.chk{width:30px;height:30px;border-radius:50%;border:2px solid #c3cbc6;display:flex;align-items:center;justify-content:center;color:transparent;flex-shrink:0;margin-left:1px;transition:background .12s,border-color .12s}
+.chk .i{width:17px;height:17px;stroke-width:3}
+.chk.on{background:var(--brand2);border-color:var(--brand2);color:#fff}
+.chk:active{transform:scale(.9)}
+.bill.done .nm>span{color:var(--dim)}
+.bill.done b{color:var(--dim);font-weight:500}
+button.bt{text-align:left;align-self:stretch;justify-content:center}
+.nm small.red{color:var(--red)}.nm small.warn{color:#d98200}
+.rhb{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;padding-bottom:2px}
+.rhb span:last-child{text-transform:none;letter-spacing:0;color:var(--tx);font-weight:500}
+.bsum{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 16px 16px;margin-bottom:10px;text-align:center}
+.bsum small{color:var(--dim);font-size:13px}
+.bsum b{font-size:28px;font-variant-numeric:tabular-nums}
+.bsum .lim{width:100%;margin-top:6px;height:6px;border-radius:3px}
+.two{display:flex;gap:10px}.two>div{flex:1;min-width:0}
+select.inp{-webkit-appearance:none;appearance:none;color:var(--tx);font:inherit}
 .more{width:100%;height:46px;margin-top:12px;border-radius:12px;background:var(--card);color:var(--brand2);box-shadow:var(--shadow)}
 
 /* Сетка категорий */
@@ -298,6 +315,13 @@ div.row:active{background:none}
   <div class="body" id="sBody"></div>
 </section>
 
+<!-- Ежемесячные платежи -->
+<section class="pg" id="p-bills">
+  <header class="hdr"><div class="bar"><button class="ib" data-back data-i="back" aria-label="Назад"></button><h2>Ежемесячные платежи</h2><span class="ib"></span></div></header>
+  <div class="body" id="bBody" style="padding-bottom:calc(env(safe-area-inset-bottom) + 92px)"></div>
+  <button class="fab" id="bAdd" data-i="plus" aria-label="Новый платёж"></button>
+</section>
+
 <!-- Облачная копия (открывается из настроек) -->
 <section class="pg" id="p-cloud">
   <header class="hdr"><div class="bar"><button class="ib" data-back data-i="back" aria-label="Назад"></button><h2>Облачная копия</h2><span class="ib"></span></div></header>
@@ -358,6 +382,7 @@ div.row:active{background:none}
 <div id="drawer"><div class="bk"></div><nav class="pn">
   <div class="dh">Финансы<small>учёт без рекламы</small></div>
   <button class="di" data-go="ops"><span data-i="list"></span>Операции</button>
+  <button class="di" data-go="bills"><span data-i="cal"></span>Ежемесячные платежи</button>
   <button class="di" data-go="cats"><span data-i="grid"></span>Категории и лимиты</button>
   <button class="di" data-go="tags" id="dTags" hidden><span data-i="tag"></span>Теги</button>
   <button class="di" data-go="accs"><span data-i="wallet"></span>Счета</button>
@@ -369,7 +394,7 @@ div.row:active{background:none}
 
 <script>
 'use strict';
-const VER = '1.3';
+const VER = '1.4';
 const $ = id => document.getElementById(id);
 
 // ---------- Значки (собственная отрисовка, сетка 24×24, белые линии) ----------
@@ -479,6 +504,7 @@ const S_DEF = {theme:'light', weekStart:1, dec:',', noRound:true, showAdj:true, 
   tags:false, budget:0, lastBackup:'', snooze:'', skip:[], undo:true, hideBal:false};
 let S = Object.assign({}, S_DEF);
 let db = null, txs = [], cats = defCats(), tags = [], accs = [{id:'main', name:'Основной'}];
+let bills = [];                  // ежемесячные платежи: {id, name, amount, day, cat, end:'ГГГГ-ММ' или '', paid:{месяц: код операции}, made:{месяц: true}}
 let CM = new Map();              // быстрый поиск категории по коду
 let tab = 'expense';             // вкладка главного экрана
 let anchor = new Date();         // дата, от которой считается период
@@ -486,7 +512,7 @@ let range = null;                // свой период {from,to}
 let catTab = 'expense';
 let form = null;                 // открытая форма операции
 let F = {type:'all', q:'', cat:null, from:null, to:null, label:''};  // фильтр списка операций
-let shown = 150, toastTimer = 0, sheetDismiss = null, popping = 0, peek = false, peekT = 0;
+let impBills = 0, shown = 150, toastTimer = 0, sheetDismiss = null, popping = 0, peek = false, peekT = 0;
 const stack = [];                // открытые экраны поверх главного
 const ST = {mode:'…', off:'Настраивается…', time:'…'};
 
@@ -753,7 +779,13 @@ function renderMain() {
 let dueList = [];
 function renderNotes() {
   let h = '';
-  dueList = dueRegular();
+  const ym = ymNow(), act = billsActive(ym);                     // ежемесячные платежи этого месяца – с галочками прямо на главном
+  if (act.length) {
+    const s = billSum(act, ym), all = s.n === act.length;
+    h += `<div class="rows"><button class="rh rhb" data-bills="1"><span>Платежи · ${MN[+ym.slice(5) - 1].toLowerCase()}</span>` +
+      `<span>${s.n} из ${act.length}${all ? ' ✓' : ' · осталось ' + money(s.left)}</span></button>` + (all ? '<div style="height:9px"></div>' : act.map(b => billRow(b, ym)).join('')) + '</div>';
+  }
+  dueList = bills.length ? [] : dueRegular();                    // свои платежи заданы – угадывать регулярные больше не нужно
   if (dueList.length) h += '<div class="rows"><div class="rh">Регулярные – пора записать</div>' + dueList.map((d, i) => {
     const c = catOf(d.t.cat);
     return `<div class="row">${catIcon(c)}<span class="nm"><span>${esc(c.name)}</span><small>${signed(d.t)} · обычно ${d.day}-го числа</small></span>` +
@@ -769,6 +801,9 @@ function renderNotes() {
 $('mNote').onclick = e => {
   const due = e.target.closest('[data-due]'), skip = e.target.closest('[data-skip]'), bk = e.target.closest('[data-bk]');
   if (e.target.closest('[data-cl]')) { openCloud(); return; }
+  const ck = e.target.closest('[data-chk]');
+  if (ck) { billToggle(ck.dataset.chk); return; }
+  if (e.target.closest('[data-bills]') || e.target.closest('[data-bed]')) { openBills(); return; }
   if (due) {                                                     // записать регулярный платёж сегодняшним числом
     const d = dueList[+due.dataset.due]; if (!d) return;
     const src = d.t, now = Date.now();
@@ -1303,10 +1338,141 @@ async function importFile(input) {
       try { d = JSON.parse(await decText(d, pass)); } catch (e) { toast('Пароль не подходит к этой копии', '', null, 4000); return; }
     }
     const n = await importData(d);
-    toast(n ? 'Добавлено операций: ' + n : 'В файле нет новых операций', '', null, 4000);
+    const parts = [n ? 'операций: ' + n : '', impBills ? 'платежей: ' + impBills : ''].filter(Boolean);
+    toast(parts.length ? 'Добавлено ' + parts.join(', ') : 'В файле нет ничего нового', '', null, 4000);
   } catch (err) { toast('Не удалось прочитать файл копии', '', null, 4000); }
 }
-const packData = () => JSON.stringify({app:'finansy', format:2, exported:new Date().toISOString(), accounts:accs, tags, cats, tx:txs}, null, 1);
+const packData = () => JSON.stringify({app:'finansy', format:2, exported:new Date().toISOString(), accounts:accs, tags, cats, bills, tx:txs}, null, 1);
+
+// ---------- Ежемесячные платежи (учёба, кредит, интернет…) ----------
+// Галочка = оплачено в этом месяце. При отметке приложение записывает расход в категорию платежа,
+// а если такой расход в этом месяце уже записан вручную – просто отмечает его.
+const ymNow = () => today().slice(0, 7);
+const ymAdd = (ym, n) => ymd(new Date(+ym.slice(0, 4), +ym.slice(5) - 1 + n, 1)).slice(0, 7);
+const ymDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5) - +a.slice(5));
+const ymWord = ym => MP[+ym.slice(5) - 1] + (ym.slice(0, 4) !== ymNow().slice(0, 4) ? ' ' + ym.slice(0, 4) : '');
+const plural = (n, a, b, c) => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c; };
+const bAmt = b => Math.round(b.amount * 100);
+const billsActive = ym => bills.filter(b => !b.end || b.end >= ym).sort((a, b) => a.day - b.day);
+const saveBills = () => saveKV('bills', bills);
+function billAuto(b, ym) {                                       // расход этого месяца, похожий на платёж (та же категория, сумма ±25 %)
+  const linked = new Set(bills.filter(x => x !== b).map(x => x.paid && x.paid[ym]).filter(Boolean)), p = bAmt(b);
+  let best = null;
+  for (const x of txs) if (x.type === 'expense' && !x.adj && x.cat === b.cat && x.date.slice(0, 7) === ym && !linked.has(x.id) &&
+    C(x) >= p * .75 && C(x) <= p * 1.25 && (!best || Math.abs(C(x) - p) < Math.abs(C(best) - p))) best = x;
+  return best;
+}
+function billTx(b, ym) {                                         // чем оплачен платёж в этом месяце (или null)
+  const id = b.paid && b.paid[ym];
+  if (id === '-') return null;                                   // галочку сняли вручную
+  if (id) { const t = txs.find(x => x.id === id); if (t) return t; }
+  return billAuto(b, ym);
+}
+const billLeft = (b, ym) => b.end ? Math.max(0, ymDiff(ym, b.end) + 1 - (billTx(b, ym) ? 1 : 0)) : null;
+function billSum(list, ym) {
+  let n = 0, left = 0, total = 0;
+  for (const b of list) { total += bAmt(b); if (billTx(b, ym)) n++; else left += bAmt(b); }
+  return {n, left, total};
+}
+function billRow(b, ym, full) {                                  // full – с остатком по сроку (на странице платежей)
+  const t = billTx(b, ym), y = +ym.slice(0, 4), m = +ym.slice(5) - 1, day = Math.min(b.day, new Date(y, m + 1, 0).getDate());
+  let st, cls = '';
+  if (t) st = 'оплачено ' + shortD(D(t.date)) + (C(t) !== bAmt(b) ? ' · ' + money(C(t)) : '');
+  else {
+    const n = daysBetween(today(), ymd(new Date(y, m, day))) - 1;
+    if (n < 0) { st = 'просрочено · было до ' + day + '-го'; cls = 'red'; }
+    else if (n === 0) { st = 'сегодня последний день'; cls = 'warn'; }
+    else if (n <= 3) { st = 'через ' + n + ' дн. · до ' + day + '-го'; cls = 'warn'; }
+    else st = 'до ' + day + '-го числа';
+  }
+  const left = billLeft(b, ym);
+  if (b.end === ym) st += ' · последний платёж';
+  else if (left && full) st += ' · ещё ' + left + ' ' + plural(left, 'платёж', 'платежа', 'платежей') + ' · ' + money(bAmt(b) * left);
+  return `<div class="row bill${t ? ' done' : ''}"><button class="chk${t ? ' on' : ''}" data-chk="${esc(b.id)}" aria-label="${t ? 'Снять отметку' : 'Отметить оплату'}">${svg(U.check)}</button>` +
+    `<button class="nm bt" data-bed="${esc(b.id)}"><span>${esc(b.name)}</span><small class="${cls}">${st}</small></button><b>${money(bAmt(b))}</b></div>`;
+}
+async function billToggle(id) {
+  const b = bills.find(x => x.id === id); if (!b) return;
+  const ym = ymNow(), t = billTx(b, ym);
+  b.paid = b.paid || {}; b.made = b.made || {};
+  if (t) {                                                       // снять галочку
+    const made = b.made[ym] && b.paid[ym] === t.id;
+    b.paid[ym] = '-'; delete b.made[ym]; saveBills();
+    if (made) await delTx(t);                                    // запись создала галочка – удаляем её (с кнопкой «Вернуть»)
+    else { refresh(); if (S.undo) toast('Отметка снята, запись осталась'); }
+    return;
+  }
+  const found = billAuto(b, ym);
+  if (found) { b.paid[ym] = found.id; saveBills(); refresh(); if (S.undo) toast('Отмечено: нашёл запись от ' + shortD(D(found.date))); return; }
+  const now = Date.now(), nt = {id:newId(), type:'expense', amount:b.amount, cat:b.cat, acc:S.acc !== 'all' ? S.acc : accs[0].id, tags:[], note:b.name, date:today(), ts:now, upd:now};
+  b.paid[ym] = nt.id; b.made[ym] = true; saveBills();
+  await putTx(nt, 'new');
+}
+function billCat(name) {                                         // категория по названию платежа
+  const ex = cats.filter(c => c.type === 'expense' && !c.hidden), n = String(name).toLowerCase(), g = guess(name, 'expense');
+  return (ex.find(c => c.name.toLowerCase() === n) || (g.icon !== 'question' && ex.find(c => c.icon === g.icon)) || ex.find(c => /друг|проч/i.test(c.name)) || ex[0] || {id:''}).id;
+}
+function openBills() { renderBills(); $('bBody').scrollTop = 0; openPage('p-bills'); }
+function renderBills() {
+  const ym = ymNow(), act = billsActive(ym), done = bills.filter(b => b.end && b.end < ym), s = billSum(act, ym);
+  let h = '';
+  if (act.length) h += `<div class="card bsum"><small>${MN[+ym.slice(5) - 1]} ${ym.slice(0, 4)}</small><b>${s.left ? money(s.left) : 'Всё оплачено ✓'}</b>` +
+    `<small>${s.left ? 'осталось оплатить из ' + money(s.total) + ' · ' : ''}оплачено ${s.n} из ${act.length}</small>` +
+    `<span class="lim"><u style="width:${Math.round(s.total ? (s.total - s.left) / s.total * 100 : 0)}%"></u></span></div><div class="rows">` + act.map(b => billRow(b, ym, true)).join('') + '</div>';
+  else h += '<div class="empty">Добавь платёж кнопкой «+».<br>Например: интернет 5 000 ₸ до 20-го.</div>';
+  const ahead = act.filter(b => b.end).map(b => ({b, n:billLeft(b, ym)})).filter(x => x.n > 0);
+  if (ahead.length) {
+    const sum = ahead.reduce((a, x) => a + bAmt(x.b) * x.n, 0);
+    h += '<div class="dayh">Осталось выплатить</div><div class="grp">' + ahead.map(x => `<div class="cell"><span>${esc(x.b.name)}<small>ещё ${x.n} ${plural(x.n, 'платёж', 'платежа', 'платежей')} · последний в ${ymWord(x.b.end)}</small></span><b>${money(bAmt(x.b) * x.n)}</b></div>`).join('') +
+      (ahead.length > 1 ? `<div class="cell"><span>Итого</span><b>${money(sum)}</b></div>` : '') + '</div>';
+  }
+  if (done.length) h += '<div class="dayh">Завершённые</div><div class="rows">' + done.map(b => `<div class="row"><button class="nm bt" data-bed="${esc(b.id)}"><span>${esc(b.name)}</span><small>последний платёж был в ${ymWord(b.end)}</small></button><b>${money(bAmt(b))}</b></div>`).join('') + '</div>';
+  h += '<p class="hint">Галочка – оплачено. Приложение само запишет расход в категорию платежа сегодняшним числом, а если такой расход в этом месяце уже есть – просто отметит его. Касание названия – изменить платёж.</p>';
+  $('bBody').innerHTML = h;
+}
+$('bBody').onclick = e => {
+  const ck = e.target.closest('[data-chk]'), ed = e.target.closest('[data-bed]');
+  if (ck) billToggle(ck.dataset.chk);
+  else if (ed) billSheet(bills.find(x => x.id === ed.dataset.bed));
+};
+$('bAdd').onclick = () => billSheet(null);
+function billSheet(b) {
+  const isNew = !b, ym = ymNow();
+  const e = b || {name:'', amount:0, day:'', cat:'', end:''}, months = e.end ? Math.max(0, ymDiff(ym, e.end) + 1) : '';
+  const opts = cats.filter(c => c.type === 'expense' && (!c.hidden || c.id === e.cat));
+  const cur = e.cat || '';
+  openSheet(`<h3>${isNew ? 'Новый платёж' : 'Платёж'}</h3>` +
+    `<label class="lb" for="biN">Название</label><input id="biN" class="inp" maxlength="40" placeholder="Например: Учёба" value="${esc(e.name)}" autocomplete="off">` +
+    `<div class="two"><div><label class="lb" for="biA">Сумма, ₸</label><input id="biA" class="inp" inputmode="decimal" value="${e.amount ? String(e.amount).replace('.', S.dec) : ''}" autocomplete="off"></div>` +
+    `<div><label class="lb" for="biD">Оплатить до (число)</label><input id="biD" class="inp" inputmode="numeric" maxlength="2" placeholder="1–31" value="${e.day || ''}" autocomplete="off"></div></div>` +
+    `<label class="lb" for="biC">Категория расхода</label><select id="biC" class="inp">` +
+    opts.map(c => `<option value="${esc(c.id)}"${c.id === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('') + '</select>' +
+    `<label class="lb" for="biM">Сколько месяцев ещё платить, считая этот</label><input id="biM" class="inp" inputmode="numeric" maxlength="3" placeholder="пусто – без срока" value="${months}" autocomplete="off">` +
+    '<button class="pri" id="biOk">Сохранить</button>' + (isNew ? '' : '<button class="lnk red" id="biDel">Удалить платёж</button><p class="hint" style="text-align:center">Записанные расходы при удалении платежа остаются.</p>'), null, true);
+  if (isNew) {                                                   // категория подбирается по названию, пока её не выбрали вручную
+    let touched = false;
+    $('biC').value = billCat('');
+    $('biC').onchange = () => { touched = true; };
+    $('biN').oninput = () => { if (!touched) $('biC').value = billCat($('biN').value); };
+  }
+  $('biOk').onclick = () => {
+    const name = $('biN').value.trim(), a = parseNum($('biA').value), d = parseInt($('biD').value, 10), mv = $('biM').value.trim();
+    if (!name) { toast('Впиши название'); return; }
+    if (a === null || a <= 0) { toast('Впиши сумму'); return; }
+    if (!(d >= 1 && d <= 31)) { toast('День оплаты – число от 1 до 31'); return; }
+    let end = '';
+    if (mv) { const m = parseInt(mv, 10); if (!(m >= 0 && m <= 600) || String(m) !== mv) { toast('Месяцев – целое число'); return; } end = ymAdd(ym, m - 1); }
+    const res = isNew ? {id:newId(), paid:{}, made:{}} : b;
+    Object.assign(res, {name, amount:a / 100, day:d, cat:$('biC').value, end, upd:Date.now()});
+    if (isNew) bills.push(res);
+    closeSheet(); saveBills(); refresh();
+  };
+  if (!isNew) $('biDel').onclick = () => {
+    const i = bills.indexOf(b); if (i < 0) return;
+    bills.splice(i, 1); closeSheet(); saveBills(); refresh();
+    toast('Платёж удалён', 'Вернуть', () => { bills.splice(i, 0, b); saveBills(); refresh(); });
+  };
+}
 
 // ---------- Облачная копия в закрытом репозитории GitHub ----------
 // После каждого изменения приложение само кладёт файл с данными в репозиторий пользователя.
@@ -1562,7 +1728,21 @@ async function importData(d) {
     cats = [...fromFile, ...rest];
   }
   if (!accs.some(a => a.id === 'main') && txs.some(t => (t.acc || 'main') === 'main')) accs.unshift({id:'main', name:'Основной'});
-  await dbWrite('kv', s => { s.put({k:'cats', v:cats}); s.put({k:'tags', v:tags}); s.put({k:'accs', v:accs}); });
+  impBills = 0;                                                  // ежемесячные платежи: новые добавляем, отметки об оплате объединяем
+  const okMarks = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => /^\d{4}-\d\d$/.test(k) && (typeof v === 'string' || v === true)));
+  for (const b of Array.isArray(d.bills) ? d.bills : []) {
+    if (!b || typeof b.id !== 'string' || !(b.amount > 0)) continue;
+    let cat = catMap[b.cat] || (cats.some(c => c.id === b.cat && c.type === 'expense') ? b.cat : '');
+    if (!cat && b.catName) { const n = str(b.catName, 40).toLowerCase(), c = cats.find(x => x.type === 'expense' && x.name.toLowerCase() === n); if (c) cat = c.id; }
+    if (!cat) cat = billCat(b.name);
+    const old = bills.find(x => x.id === b.id), paid = Object.assign(okMarks(b.paid), old ? old.paid : {}), made = Object.assign(okMarks(b.made), old ? old.made : {});
+    const nb = {id:b.id, name:str(b.name, 40) || 'Платёж', amount:Math.round(b.amount * 100) / 100, day:Math.min(31, Math.max(1, Math.round(+b.day) || 1)),
+      cat, end:/^\d{4}-\d\d$/.test(b.end) ? b.end : '', paid, made, upd:+b.upd || 0};
+    if (!old) { bills.push(nb); impBills++; }
+    else if ((old.upd || 0) < nb.upd) Object.assign(old, nb);
+    else Object.assign(old, {paid, made});
+  }
+  await dbWrite('kv', s => { s.put({k:'cats', v:cats}); s.put({k:'tags', v:tags}); s.put({k:'accs', v:accs}); s.put({k:'bills', v:bills}); });
   reindex(); snapDirty = true; cloudTouch(); refresh();
   return add.length;
 }
@@ -1652,6 +1832,7 @@ $('drawer').querySelector('.pn').onclick = e => {
   const go = b.dataset.go;
   if (go === 'ops') $('bOps').onclick();
   else if (go === 'cats') { catTab = tab; renderCats(); openPage('p-cats'); }
+  else if (go === 'bills') openBills();
   else if (go === 'set') { renderSet(); $('sBody').scrollTop = 0; openPage('p-set'); }
   else if (go === 'accs') accSheet();
   else if (go === 'tags') tagSheet();
@@ -1659,6 +1840,7 @@ $('drawer').querySelector('.pn').onclick = e => {
 function refresh() {                                             // перерисовать всё, что сейчас открыто
   renderMain();
   if (stack.includes('p-ops')) renderOps();
+  if (stack.includes('p-bills')) renderBills();
   if (stack.includes('p-cats')) renderCats();
   if (stack.includes('p-set')) renderSet();
   if (form && stack.includes('p-form')) renderForm();
@@ -1702,6 +1884,7 @@ async function init() {
     if (K.settings) Object.assign(S, K.settings);
     if (Array.isArray(K.accs) && K.accs.length) accs = K.accs;
     if (Array.isArray(K.tags)) tags = K.tags;
+    if (Array.isArray(K.bills)) bills = K.bills;
     if (K.cloud && K.cloud.token) CL = K.cloud;                   // подключённая облачная копия
     let dirty = true;
     if (Array.isArray(K.cats) && K.cats.length) {
