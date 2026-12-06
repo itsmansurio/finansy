@@ -161,8 +161,12 @@ input{-webkit-user-select:text;user-select:text}
 .bill.done b{color:var(--dim);font-weight:500}
 button.bt{text-align:left;align-self:stretch;justify-content:center}
 .nm small.red{color:var(--red)}.nm small.warn{color:#d98200}
-.rhb{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;padding-bottom:2px}
-.rhb span:last-child{text-transform:none;letter-spacing:0;color:var(--tx);font-weight:500}
+.bcard{margin-top:10px}
+.rhb{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:46px;padding:0 12px;text-align:left;font-size:15px}
+.rhb span:last-child{display:flex;align-items:center;gap:4px;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
+.rhb .i{width:18px;height:18px;transition:transform .2s}
+.bcard.open .rhb .i{transform:rotate(180deg)}
+.bcard.open .rhb{border-bottom:1px solid var(--line)}
 .bsum{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 16px 16px;margin-bottom:10px;text-align:center}
 .bsum small{color:var(--dim);font-size:13px}
 .bsum b{font-size:28px;font-variant-numeric:tabular-nums}
@@ -305,6 +309,7 @@ div.row:active{background:none}
     </div>
     <div id="mNote"></div>
     <div id="mList"></div>
+    <div id="mBills"></div>
   </div>
   <button class="fab" id="fab" data-i="plus" aria-label="Добавить операцию"></button>
 </section>
@@ -394,7 +399,7 @@ div.row:active{background:none}
 
 <script>
 'use strict';
-const VER = '1.4';
+const VER = '1.5';
 const $ = id => document.getElementById(id);
 
 // ---------- Значки (собственная отрисовка, сетка 24×24, белые линии) ----------
@@ -501,7 +506,7 @@ const defCats = () => DEF.map(([id, name, type]) => Object.assign({id, name, typ
 
 // ---------- Состояние ----------
 const S_DEF = {theme:'light', weekStart:1, dec:',', noRound:true, showAdj:true, compact:true, incomeFirst:false, quick:true, openAdd:false, per:'month', acc:'all',
-  tags:false, budget:0, lastBackup:'', snooze:'', skip:[], undo:true, hideBal:false};
+  tags:false, budget:0, lastBackup:'', snooze:'', skip:[], undo:true, hideBal:false, billsOpen:false};
 let S = Object.assign({}, S_DEF);
 let db = null, txs = [], cats = defCats(), tags = [], accs = [{id:'main', name:'Основной'}];
 let bills = [];                  // ежемесячные платежи: {id, name, amount, day, cat, end:'ГГГГ-ММ' или '', paid:{месяц: код операции}, made:{месяц: true}}
@@ -778,13 +783,14 @@ function renderMain() {
 // Подсказки над списком: регулярные платежи, которые пора записать, и напоминание о резервной копии
 let dueList = [];
 function renderNotes() {
-  let h = '';
-  const ym = ymNow(), act = billsActive(ym);                     // ежемесячные платежи этого месяца – с галочками прямо на главном
+  let h = '', bh = '';
+  const ym = ymNow(), act = billsActive(ym);                     // ежемесячные платежи – свёрнутая карточка под тратами, раскрывается стрелкой
   if (act.length) {
-    const s = billSum(act, ym), all = s.n === act.length;
-    h += `<div class="rows"><button class="rh rhb" data-bills="1"><span>Платежи · ${MN[+ym.slice(5) - 1].toLowerCase()}</span>` +
-      `<span>${s.n} из ${act.length}${all ? ' ✓' : ' · осталось ' + money(s.left)}</span></button>` + (all ? '<div style="height:9px"></div>' : act.map(b => billRow(b, ym)).join('')) + '</div>';
+    const s = billSum(act, ym), all = s.n === act.length, open = S.billsOpen && !all;
+    bh = `<div class="rows bcard${open ? ' open' : ''}"><button class="rhb" data-bills="1"><span>Платежи · ${MN[+ym.slice(5) - 1].toLowerCase()}</span>` +
+      `<span>${s.n} из ${act.length}${all ? ' ✓' : ' · ' + money(s.left)}${all ? '' : svg(U.down)}</span></button>` + (open ? act.map(b => billRow(b, ym)).join('') : '') + '</div>';
   }
+  $('mBills').innerHTML = bh;
   dueList = bills.length ? [] : dueRegular();                    // свои платежи заданы – угадывать регулярные больше не нужно
   if (dueList.length) h += '<div class="rows"><div class="rh">Регулярные – пора записать</div>' + dueList.map((d, i) => {
     const c = catOf(d.t.cat);
@@ -798,12 +804,17 @@ function renderNotes() {
     '</small></span><button class="mini" data-cl="1">Открыть</button></div></div>';
   $('mNote').innerHTML = h;
 }
-$('mNote').onclick = e => {
+$('mNote').onclick = $('mBills').onclick = e => {
   const due = e.target.closest('[data-due]'), skip = e.target.closest('[data-skip]'), bk = e.target.closest('[data-bk]');
   if (e.target.closest('[data-cl]')) { openCloud(); return; }
   const ck = e.target.closest('[data-chk]');
   if (ck) { billToggle(ck.dataset.chk); return; }
-  if (e.target.closest('[data-bills]') || e.target.closest('[data-bed]')) { openBills(); return; }
+  if (e.target.closest('[data-bills]')) {                        // стрелка: раскрыть или свернуть платежи
+    const all = billSum(billsActive(ymNow()), ymNow()).n === billsActive(ymNow()).length;
+    if (all) { openBills(); return; }
+    S.billsOpen = !S.billsOpen; saveS(); renderNotes(); saveSnap(); return;
+  }
+  if (e.target.closest('[data-bed]')) { openBills(); return; }
   if (due) {                                                     // записать регулярный платёж сегодняшним числом
     const d = dueList[+due.dataset.due]; if (!d) return;
     const src = d.t, now = Date.now();
@@ -1857,7 +1868,7 @@ function saveSnap() {
     if (!home) { if (snapDirty) localStorage.removeItem('fin-snap'); return; }   // запоминаем только стартовый вид
     snapDirty = false;
     localStorage.setItem('fin-snap', JSON.stringify({day:today(), ver:VER, tab, per:S.per, acc:$('accName').textContent, bal:$('bal').textContent,
-      sm:$('bal').classList.contains('sm'), lbl:$('pLbl').textContent, donut:$('donut').innerHTML, ins:$('ins').innerHTML, note:$('mNote').innerHTML, list:$('mList').innerHTML}));
+      sm:$('bal').classList.contains('sm'), lbl:$('pLbl').textContent, donut:$('donut').innerHTML, ins:$('ins').innerHTML, note:$('mNote').innerHTML, bills:$('mBills').innerHTML, list:$('mList').innerHTML}));
   } catch (e) {}
 }
 function applySnap() {
@@ -1869,7 +1880,7 @@ function applySnap() {
     for (const x of $('mTabs').children) x.classList.toggle('on', x.dataset.t === tab);
     for (const x of $('pers').children) x.classList.toggle('on', x.dataset.p === S.per);
     $('pLbl').textContent = s.lbl; $('pNext').style.visibility = 'hidden';
-    $('donut').innerHTML = s.donut; $('ins').innerHTML = s.ins; $('mNote').innerHTML = s.note; $('mList').innerHTML = s.list;
+    $('donut').innerHTML = s.donut; $('ins').innerHTML = s.ins; $('mNote').innerHTML = s.note; $('mBills').innerHTML = s.bills || ''; $('mList').innerHTML = s.list;
     return true;
   } catch (e) { return false; }
 }
